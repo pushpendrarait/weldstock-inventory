@@ -250,19 +250,21 @@ private fun LedgerTransactionCard(txn: TransactionRecord) {
                     .clip(RoundedCornerShape(10.dp))
                     .background(SurfaceMuted)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "Bill: ${txn.billNumber}",
                     color = Slate900,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "Challan: ${txn.challanNumber}",
                     color = Slate900,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
             }
 

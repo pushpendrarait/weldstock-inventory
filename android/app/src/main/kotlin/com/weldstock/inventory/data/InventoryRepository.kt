@@ -68,15 +68,10 @@ class InventoryRepository(
                 val fresh = meResult.getOrThrow().copy(jwtToken = apiClient.authToken)
                 _currentUser.value = fresh
                 prefs?.saveSession(fresh)
-                refreshCatalog()
-                refreshLedger()
             } else {
                 val err = meResult.exceptionOrNull()
                 if (err is WeldApiException && err.isUnauthorized) {
                     logout()
-                } else {
-                    // Server might still be waking up; attempt catalog load or leave user ready to retry
-                    refreshCatalog()
                 }
             }
         }
@@ -111,11 +106,9 @@ class InventoryRepository(
         val res = apiClient.login(username, password)
         if (res.isSuccess) {
             val auth = res.getOrThrow()
-            _currentUser.value = auth.user
             prefs?.saveSession(auth.user)
             _isBackendConnected.value = true
-            refreshCatalog()
-            refreshLedger()
+            _currentUser.value = auth.user
         }
         return res
     }
@@ -129,11 +122,9 @@ class InventoryRepository(
         val res = apiClient.register(fullName, businessName, username, password)
         if (res.isSuccess) {
             val auth = res.getOrThrow()
-            _currentUser.value = auth.user
             prefs?.saveSession(auth.user)
             _isBackendConnected.value = true
-            refreshCatalog()
-            refreshLedger()
+            _currentUser.value = auth.user
         }
         return res
     }
@@ -153,43 +144,49 @@ class InventoryRepository(
     suspend fun refreshCatalog() {
         _isCatalogLoading.value = true
         _catalogError.value = null
-        val catResult = apiClient.fetchCategories()
-        val prodResult = apiClient.fetchProducts()
+        try {
+            val catResult = apiClient.fetchCategories()
+            val prodResult = apiClient.fetchProducts()
 
-        if (catResult.isSuccess) {
-            _categories.value = catResult.getOrThrow()
-            _isBackendConnected.value = true
-        }
-        if (prodResult.isSuccess) {
-            val latest = prodResult.getOrThrow()
-            _products.value = latest
-            cartManager.refreshProducts(latest)
-            _isBackendConnected.value = true
-        }
-
-        val err = prodResult.exceptionOrNull() ?: catResult.exceptionOrNull()
-        if (err != null) {
-            if (err is WeldApiException && err.isUnauthorized) {
-                logout()
-            } else {
-                _catalogError.value = err.message ?: "Failed to load inventory catalog"
+            if (catResult.isSuccess) {
+                _categories.value = catResult.getOrThrow()
+                _isBackendConnected.value = true
             }
+            if (prodResult.isSuccess) {
+                val latest = prodResult.getOrThrow()
+                _products.value = latest
+                cartManager.refreshProducts(latest)
+                _isBackendConnected.value = true
+            }
+
+            val err = prodResult.exceptionOrNull() ?: catResult.exceptionOrNull()
+            if (err != null) {
+                if (err is WeldApiException && err.isUnauthorized) {
+                    logout()
+                } else {
+                    _catalogError.value = err.message ?: "Failed to load inventory catalog"
+                }
+            }
+        } finally {
+            _isCatalogLoading.value = false
         }
-        _isCatalogLoading.value = false
     }
 
     suspend fun refreshLedger(typeFilter: CartMode? = null, query: String? = null) {
         _isLedgerLoading.value = true
-        val res = apiClient.fetchTransactions(typeFilter = typeFilter, query = query)
-        if (res.isSuccess) {
-            _transactions.value = res.getOrThrow()
-        } else {
-            val err = res.exceptionOrNull()
-            if (err is WeldApiException && err.isUnauthorized) {
-                logout()
+        try {
+            val res = apiClient.fetchTransactions(typeFilter = typeFilter, query = query)
+            if (res.isSuccess) {
+                _transactions.value = res.getOrThrow()
+            } else {
+                val err = res.exceptionOrNull()
+                if (err is WeldApiException && err.isUnauthorized) {
+                    logout()
+                }
             }
+        } finally {
+            _isLedgerLoading.value = false
         }
-        _isLedgerLoading.value = false
     }
 
     suspend fun createProduct(

@@ -64,6 +64,13 @@ fun MainAppContainer() {
         repository.initializeSession()
     }
 
+    LaunchedEffect(currentUser?.uid) {
+        if (currentUser != null) {
+            repository.refreshCatalog()
+            repository.refreshLedger()
+        }
+    }
+
     fun showToast(msg: String) {
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()

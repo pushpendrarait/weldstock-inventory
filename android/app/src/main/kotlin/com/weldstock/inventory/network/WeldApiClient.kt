@@ -34,7 +34,7 @@ class WeldApiClient(
         const val RENDER_PROD_URL = "https://weldstock-backend.onrender.com"
         const val EMULATOR_LOCAL_URL = "http://10.0.2.2:8080"
         const val CONNECT_TIMEOUT_MS = 20_000
-        const val READ_TIMEOUT_MS = 45_000
+        const val READ_TIMEOUT_MS = 60_000
 
         /**
          * Strips trailing slashes and trailing `/api/v1` segment so callers can store
