@@ -1,49 +1,53 @@
 {
   "mission": "001-weldstock-inventory-mvp",
-  "lastUpdated": "2026-12-02T11:06:00Z",
+  "lastUpdated": "2026-12-02T16:48:00+05:30",
   "lanes": {
     "done": [
       {
         "id": "WP01",
         "title": "Project Governance & Hierarchical Multi-Agent Setup",
         "agent": "weldstock-pm",
-        "completedAt": "2026-12-02T11:06:00Z"
-      }
-    ],
-    "review": [],
-    "doing": [
+        "completedAt": "2026-12-02T11:06:00+05:30"
+      },
       {
         "id": "WP02",
         "title": "Business Analysis, BRD/PRD & Welding Inventory Rules",
-        "agent": "weldstock-ba"
+        "agent": "weldstock-ba",
+        "completedAt": "2026-12-02T11:12:06+05:30"
       },
       {
         "id": "WP03",
         "title": "Neon Serverless PostgreSQL Schema & Seed Catalog",
-        "agent": "weldstock-db"
+        "agent": "weldstock-db",
+        "completedAt": "2026-12-02T11:12:42+05:30"
       },
       {
         "id": "WP04",
         "title": "Java 21 Spring Boot REST API, JWT & ACID Cart Engine",
-        "agent": "weldstock-java"
+        "agent": "weldstock-java",
+        "completedAt": "2026-12-02T11:25:28+05:30"
       },
       {
         "id": "WP05",
         "title": "BigBasket/Instamart Style Jetpack Compose Android App",
-        "agent": "weldstock-android"
+        "agent": "weldstock-android",
+        "completedAt": "2026-12-02T11:33:12+05:30"
       },
       {
         "id": "WP06",
         "title": "Free-Tier Cloud Deployment (Neon, Render, Firebase APK Portal) & QA",
-        "agent": "weldstock-deploy-qa"
-      }
-    ],
-    "backlog": [
+        "agent": "weldstock-deploy-qa",
+        "completedAt": "2026-12-02T12:58:35+05:30"
+      },
       {
         "id": "WP07",
         "title": "Final PM Audit, Emulator Walkthrough & Release Sign-Off",
-        "agent": "weldstock-pm"
+        "agent": "weldstock-pm",
+        "completedAt": "2026-12-02T16:48:00+05:30"
       }
-    ]
+    ],
+    "review": [],
+    "doing": [],
+    "backlog": []
   }
 }
