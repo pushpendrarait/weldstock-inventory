@@ -51,6 +51,7 @@ data class HealthStatus(
     val runtime: String,
     val database: String,
     val dbConnected: Boolean,
+    val depotsCount: Long = 0L,
     val categoriesCount: Long = 0L,
     val productsCount: Long = 0L,
     val transactionsCount: Long = 0L,
@@ -59,6 +60,18 @@ data class HealthStatus(
     val isOnline: Boolean = false,
     val message: String? = null,
     val timestampMs: Long = 0L
+)
+
+data class Depot(
+    val depotId: String,
+    val name: String,
+    val code: String = "",
+    val location: String = "",
+    val defaultDepot: Boolean = false,
+    val displayOrder: Int = 0,
+    val productCount: Int = 0,
+    val totalStock: Int = 0,
+    val lowStockCount: Int = 0
 )
 
 data class Category(
@@ -83,10 +96,13 @@ data class Product(
     val sizeSpec: String? = null,
     val unit: String = "Boxes",
     val stockQuantity: Int = 0,
+    val totalGlobalStock: Int = stockQuantity,
     val minStockAlert: Int = 10,
     val lowStock: Boolean = stockQuantity <= minStockAlert,
     val hasImage: Boolean = false,
     val imageUrl: String? = null,
+    val depotId: String? = null,
+    val depotName: String? = null,
     val updatedAtMs: Long = 0L
 ) {
     val isOutOfStock: Boolean get() = stockQuantity <= 0
@@ -122,6 +138,8 @@ data class TransactionRecord(
     val billNumber: String,
     val challanNumber: String,
     val comment: String? = null,
+    val depotId: String? = null,
+    val depotName: String? = null,
     val totalItems: Int,
     val totalUnits: Int,
     val createdByUsername: String,

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import com.weldstock.inventory.data.InventoryRepository
 import com.weldstock.inventory.data.SessionPreferences
 import com.weldstock.inventory.model.CartMode
+import com.weldstock.inventory.model.Depot
 import com.weldstock.inventory.model.Product
 import com.weldstock.inventory.model.TransactionRecord
 import com.weldstock.inventory.state.AddToCartOutcome
@@ -42,6 +43,8 @@ fun MainAppContainer() {
 
     val currentUser by repository.currentUser.collectAsState()
     val isBackendConnected by repository.isBackendConnected.collectAsState()
+    val depots by repository.depots.collectAsState()
+    val selectedDepot by repository.selectedDepot.collectAsState()
     val categories by repository.categories.collectAsState()
     val products by repository.products.collectAsState()
     val transactions by repository.transactions.collectAsState()
@@ -53,9 +56,15 @@ fun MainAppContainer() {
     var selectedTab by remember { mutableStateOf(0) } // 0: Categories, 1: Cart, 2: Ledger
     var browsingCategoryProducts by remember { mutableStateOf(false) }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
+    var ledgerDepotFilterId by remember { mutableStateOf<String?>(null) }
 
     var showServerDialog by remember { mutableStateOf(false) }
+    var showDepotDialog by remember { mutableStateOf(false) }
+    var pendingDepotSwitch by remember { mutableStateOf<Depot?>(null) }
     var showAddProductSheet by remember { mutableStateOf(false) }
+    var editingProduct by remember { mutableStateOf<Product?>(null) }
+    var deletingProduct by remember { mutableStateOf<Product?>(null) }
+    var isDeletingProduct by remember { mutableStateOf(false) }
     var detailProduct by remember { mutableStateOf<Product?>(null) }
     var qtyDialogTarget by remember { mutableStateOf<QtyDialogTarget?>(null) }
     var latestReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
@@ -134,20 +143,27 @@ fun MainAppContainer() {
         containerColor = MarketBg,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            WeldTopBar(
-                user = activeUser,
-                isServerOnline = isBackendConnected,
-                onAddProductClick = { showAddProductSheet = true },
-                onServerSettingsClick = { showServerDialog = true },
-                onLogoutClick = {
-                    scope.launch {
-                        browsingCategoryProducts = false
-                        selectedCategoryFilter = null
-                        selectedTab = 0
-                        repository.logout()
+            Column {
+                WeldTopBar(
+                    user = activeUser,
+                    isServerOnline = isBackendConnected,
+                    onAddProductClick = { showAddProductSheet = true },
+                    onServerSettingsClick = { showServerDialog = true },
+                    onLogoutClick = {
+                        scope.launch {
+                            browsingCategoryProducts = false
+                            selectedCategoryFilter = null
+                            selectedTab = 0
+                            repository.logout()
+                        }
                     }
-                }
-            )
+                )
+                DepotSelectorBar(
+                    selectedDepot = selectedDepot,
+                    depotCount = depots.size,
+                    onClick = { showDepotDialog = true }
+                )
+            }
         },
         bottomBar = {
             Surface(color = CardWhite) {
@@ -247,7 +263,10 @@ fun MainAppContainer() {
                                     mode = mode,
                                     initialQty = cartState.quantityFor(prod.productId)
                                 )
-                            }
+                            },
+                            isAdmin = activeUser.isAdmin,
+                            onEditProduct = { editingProduct = it },
+                            onDeleteProduct = { deletingProduct = it }
                         )
                     } else {
                         HomeScreen(
@@ -285,7 +304,10 @@ fun MainAppContainer() {
                                     mode = mode,
                                     initialQty = cartState.quantityFor(prod.productId)
                                 )
-                            }
+                            },
+                            isAdmin = activeUser.isAdmin,
+                            onEditProduct = { editingProduct = it },
+                            onDeleteProduct = { deletingProduct = it }
                         )
                     }
                 }
@@ -293,6 +315,7 @@ fun MainAppContainer() {
                     CartCheckoutScreen(
                         cartState = cartState,
                         repository = repository,
+                        activeDepotName = selectedDepot?.name,
                         onBrowseCategories = { selectedTab = 0 },
                         onUpdateQuantity = { productId, qty ->
                             val item = cartState.items[productId]
@@ -326,8 +349,14 @@ fun MainAppContainer() {
                         transactions = transactions,
                         isLoading = isLedgerLoading,
                         hasCartItems = !cartState.isEmpty,
-                        onRefresh = { type, q ->
-                            scope.launch { repository.refreshLedger(type, q) }
+                        depots = depots,
+                        selectedDepotFilterId = ledgerDepotFilterId,
+                        onSelectDepotFilter = { dId ->
+                            ledgerDepotFilterId = dId
+                            scope.launch { repository.refreshLedger(depotId = dId) }
+                        },
+                        onRefresh = { type, q, dId ->
+                            scope.launch { repository.refreshLedger(type, q, dId) }
                         }
                     )
                 }
@@ -350,6 +379,7 @@ fun MainAppContainer() {
             categories = categories,
             preselectedCategoryId = selectedCategoryFilter?.takeIf { it != LOW_STOCK_FILTER_ID },
             repository = repository,
+            activeDepotName = selectedDepot?.name,
             onDismiss = { showAddProductSheet = false },
             onProductCreated = { created ->
                 showAddProductSheet = false
@@ -357,6 +387,79 @@ fun MainAppContainer() {
                 browsingCategoryProducts = true
                 selectedTab = 0
                 showToast("Added \"${created.name}\" (${created.stockQuantity} ${created.unit})")
+            }
+        )
+    }
+
+    // Admin Edit Product Sheet
+    editingProduct?.let { prod ->
+        AddProductSheet(
+            categories = categories,
+            preselectedCategoryId = prod.categoryId,
+            repository = repository,
+            productToEdit = prod,
+            activeDepotName = selectedDepot?.name,
+            onDismiss = { editingProduct = null },
+            onProductUpdated = { updated ->
+                editingProduct = null
+                repository.cartManager.removeItem(updated.productId)
+                showToast("Updated \"${updated.name}\" (${updated.stockQuantity} ${updated.unit})")
+            }
+        )
+    }
+
+    // Admin Delete Product Confirmation Dialog
+    deletingProduct?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingProduct) deletingProduct = null },
+            containerColor = CardWhite,
+            title = {
+                Text(
+                    text = "Delete Product?",
+                    color = Slate900,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to delete \"${target.name}\"? Products with transaction history are archived cleanly; unused products are permanently removed across depots.",
+                    color = Slate600,
+                    fontSize = 13.sp
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deletingProduct = null },
+                    enabled = !isDeletingProduct
+                ) {
+                    Text("Cancel", color = Slate600, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            isDeletingProduct = true
+                            val res = repository.deleteProduct(target.productId)
+                            isDeletingProduct = false
+                            res.onSuccess {
+                                repository.cartManager.removeItem(target.productId)
+                                deletingProduct = null
+                                showToast("Removed \"${target.name}\"")
+                            }.onFailure { err ->
+                                showToast(err.message ?: "Failed to delete product")
+                            }
+                        }
+                    },
+                    enabled = !isDeletingProduct,
+                    colors = ButtonDefaults.buttonColors(containerColor = SellCrimson)
+                ) {
+                    Text(
+                        text = if (isDeletingProduct) "Deleting..." else "Delete",
+                        color = CardWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         )
     }
@@ -369,10 +472,83 @@ fun MainAppContainer() {
             currentCartQuantity = cartState.quantityFor(prod.productId),
             activeCartMode = cartState.mode,
             imageCache = repository.imageCache,
+            isAdmin = activeUser.isAdmin,
+            onEditProduct = {
+                detailProduct = null
+                editingProduct = prod
+            },
+            onDeleteProduct = {
+                detailProduct = null
+                deletingProduct = prod
+            },
             onDismiss = { detailProduct = null },
             onStageQuantity = { mode, qty ->
                 detailProduct = null
                 handleExactQty(prod, mode, qty)
+            }
+        )
+    }
+
+    // Depot Selector & Admin Depot Creation Dialog
+    if (showDepotDialog) {
+        DepotSelectorDialog(
+            depots = depots,
+            selectedDepot = selectedDepot,
+            isAdmin = activeUser.isAdmin,
+            repository = repository,
+            onSelectDepot = { chosen ->
+                showDepotDialog = false
+                if (chosen.depotId == selectedDepot?.depotId) return@DepotSelectorDialog
+                if (!cartState.isEmpty) {
+                    pendingDepotSwitch = chosen
+                } else {
+                    scope.launch {
+                        repository.selectDepot(chosen, clearCart = true)
+                        showToast("Switched depot to ${chosen.name}")
+                    }
+                }
+            },
+            onDismiss = { showDepotDialog = false }
+        )
+    }
+
+    // Depot Switch Cart Protection Dialog
+    pendingDepotSwitch?.let { targetDepot ->
+        AlertDialog(
+            onDismissRequest = { pendingDepotSwitch = null },
+            containerColor = CardWhite,
+            title = {
+                Text(
+                    text = "Switch Warehouse Depot?",
+                    color = Slate900,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    text = "You have ${cartState.distinctItemCount} product(s) staged for ${selectedDepot?.name ?: "current depot"}. Switching to ${targetDepot.name} will clear your current cart.",
+                    color = Slate600,
+                    fontSize = 13.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDepotSwitch = null }) {
+                    Text("Keep Cart", color = Slate600, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDepotSwitch = null
+                        scope.launch {
+                            repository.selectDepot(targetDepot, clearCart = true)
+                            showToast("Switched depot to ${targetDepot.name}")
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald)
+                ) {
+                    Text("Switch & Clear Cart", color = CardWhite, fontWeight = FontWeight.Bold)
+                }
             }
         )
     }

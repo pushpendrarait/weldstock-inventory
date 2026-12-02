@@ -10,7 +10,12 @@ public class InsufficientStockException extends RuntimeException {
     private final int availableQty;
 
     public InsufficientStockException(String productId, String productName, int requestedQty, int availableQty) {
-        super("Insufficient stock for " + productName + ": requested " + requestedQty + ", available " + availableQty);
+        this(productId, productName, requestedQty, availableQty, null);
+    }
+
+    public InsufficientStockException(String productId, String productName, int requestedQty, int availableQty, String depotName) {
+        super("Insufficient stock for " + productName + (depotName != null ? " in " + depotName : "")
+                + ": requested " + requestedQty + ", available " + availableQty);
         this.productId = productId;
         this.productName = productName;
         this.requestedQty = requestedQty;

@@ -290,12 +290,12 @@
           <span>&#11015;</span> Download Testing APK
         </a>
         <div class="apk-meta">
-          <span>v1.0.0-qa (Debug QA)</span>
-          <span>12.05 MB (12,637,720 B)</span>
+          <span>v1.1.0-qa (Debug QA)</span>
+          <span>11.99 MB (12,577,214 B)</span>
         </div>
         <div class="apk-meta">
           <span>Android 8.0+ (API 26–35)</span>
-          <a href="https://github.com/pushpendrarait/weldstock-inventory/releases/tag/v1.0.0-qa" target="_blank" rel="noopener" style="color:#F8CB46;font-weight:700;text-decoration:none;">GitHub Release v1.0.0-qa &#8599;</a>
+          <a href="https://github.com/pushpendrarait/weldstock-inventory/releases/tag/v1.1.0-qa" target="_blank" rel="noopener" style="color:#F8CB46;font-weight:700;text-decoration:none;">GitHub Release v1.1.0-qa &#8599;</a>
         </div>
       </div>
     </section>
@@ -351,7 +351,7 @@
           </div>
           <div class="kv-row">
             <span class="kv-label">Exact Size</span>
-            <span class="kv-val">12,637,720 bytes (12.05 MB)</span>
+            <span class="kv-val">12,577,214 bytes (11.99 MB)</span>
           </div>
           <div class="kv-row">
             <span class="kv-label">Pre-Configured API</span>
@@ -363,7 +363,7 @@
             SHA-256 CHECKSUM
           </div>
           <div class="checksum-box">
-            <span id="shaText">aaaece95a3c9dd69b53cca0267c9aad8f2219ee433c9a28460b49c78ba850f60</span>
+            <span id="shaText">429f557af98141b43a0b3c0845b88c52798ff90ba0fcd9df9eed0387e66ff1d0</span>
             <button class="btn-sm" type="button" onclick="copyText('shaText', this)">Copy</button>
           </div>
         </div>
@@ -409,8 +409,8 @@
           <li>Tap <strong>Download Testing APK</strong> above on your Android 8.0+ phone (or transfer via USB/ADB).</li>
           <li>Allow <strong>Install unknown apps</strong> for your browser/file manager when prompted by Android.</li>
           <li>Launch <strong>WeldStock Inventory</strong>. Wait for the top pill to turn green (<strong>Cloud API Online</strong>) or tap it to verify Render wake-up.</li>
-          <li>Tap <strong>Fill Operator (operator1)</strong> &rarr; <strong>Sign In</strong> (or use <strong>Create Account</strong>).</li>
-          <li>Browse <strong>Welding Electrodes</strong> (e.g., <em>Mangalam 6013</em>), stage <strong>+ ADD</strong> or <strong>- SELL</strong> items, switch modes uniformly in <strong>Cart</strong>, enter <strong>Bill No.</strong> &amp; <strong>Challan No.</strong>, and verify persisted history in <strong>Ledger</strong>.</li>
+          <li>Sign in as <strong>Admin (admin)</strong> to create/edit/delete products or add new depots, or use <strong>operator1</strong> for everyday depot stock-in &amp; dispatch.</li>
+          <li>Use the top <strong>Active Depot</strong> bar to switch warehouses (<em>Thane Main</em>, <em>Bhiwandi</em>, <em>Navi Mumbai</em>). Every SKU begins at clean <strong>0</strong> stock; stage <strong>+ ADD</strong> or <strong>- SELL</strong> items with mandatory <strong>Bill No.</strong> &amp; <strong>Challan No.</strong> and verify history in <strong>Ledger</strong>.</li>
         </ol>
       </section>
     </div>
@@ -453,7 +453,7 @@
           pill.className = "pill online";
           pillText.textContent = "Online & Healthy";
           dbEngine.textContent = `${data.database || "Neon PostgreSQL"} (Connected)`;
-          countsVal.textContent = `${data.categoriesCount} Categories • ${data.productsCount} SKUs • ${data.transactionsCount} Txns`;
+          countsVal.textContent = `${data.depotsCount ?? 3} Depots • ${data.categoriesCount} Categories • ${data.productsCount} SKUs • ${data.transactionsCount} Txns`;
           latencyVal.textContent = `${elapsed} ms`;
           healthNote.textContent = `Verified at ${new Date().toLocaleTimeString()}`;
         } else {

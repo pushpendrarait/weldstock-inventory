@@ -189,7 +189,7 @@ class WeldStockIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DUPLICATE_CATEGORY"));
 
-        // Verify seeded Mangalam 6013 exists with stock=120
+        // Verify seeded Mangalam 6013 exists with 0 initial stock
         mockMvc.perform(get("/api/v1/products")
                         .param("categoryId", "cat_electrodes")
                         .param("q", "Mangalam 6013")
@@ -197,7 +197,8 @@ class WeldStockIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].productId").value("prod_elec_mangalam_6013"))
                 .andExpect(jsonPath("$.data[0].name").value("Mangalam 6013"))
-                .andExpect(jsonPath("$.data[0].categoryName").value("Welding Electrodes"));
+                .andExpect(jsonPath("$.data[0].categoryName").value("Welding Electrodes"))
+                .andExpect(jsonPath("$.data[0].stockQuantity").value(0));
 
         // Create product with inline newCategoryName + openingStock > 0
         MvcResult prodRes = mockMvc.perform(post("/api/v1/products")
@@ -525,6 +526,185 @@ class WeldStockIntegrationTest {
                         ))))
                 .andReturn();
         return res.getResponse().getStatus();
+    }
+
+    @Test
+    @DisplayName("Multi-depot independent inventory isolation, zero seed stock, and Admin-only Depot creation")
+    void testZeroSeedStockAndMultiDepotIsolation() throws Exception {
+        String opToken = loginAndGetToken("operator1", "WeldStock@2026");
+        String adminToken = loginAndGetToken("admin", "WeldAdmin@2026");
+
+        // All 3 seeded depots exist
+        mockMvc.perform(get("/api/v1/depots")
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(greaterThanOrEqualTo(3))))
+                .andExpect(jsonPath("$.data[0].depotId").value("depot_thane_main"));
+
+        // Non-admin cannot create a depot
+        mockMvc.perform(post("/api/v1/depots")
+                        .header("Authorization", "Bearer " + opToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Unauthorized Depot",
+                                "code", "UNAUTH"
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // Admin creates a new depot
+        MvcResult depotRes = mockMvc.perform(post("/api/v1/depots")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Pune Chakan Depot",
+                                "code", "PNQ-04",
+                                "location", "Chakan MIDC"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.name").value("Pune Chakan Depot"))
+                .andExpect(jsonPath("$.data.totalStock").value(0))
+                .andReturn();
+
+        String puneDepotId = objectMapper.readTree(depotRes.getResponse().getContentAsString())
+                .path("data").path("depotId").asText();
+
+        // Create an isolated product in Thane Main Depot with 0 opening stock
+        String prodId = createTestProduct(adminToken, "Multi-Depot E7018", 0);
+
+        // Add +30 exclusively to Thane Main Depot
+        mockMvc.perform(post("/api/v1/transactions")
+                        .header("Authorization", "Bearer " + opToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "txnType", "ADD",
+                                "depotId", "depot_thane_main",
+                                "billNumber", "BILL-DEP-THN-1",
+                                "challanNumber", "CH-DEP-THN-1",
+                                "items", List.of(Map.of("productId", prodId, "quantity", 30))
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.depotId").value("depot_thane_main"))
+                .andExpect(jsonPath("$.data.depotName").value("Thane Main Depot"));
+
+        // Thane Main shows 30, while Bhiwandi & Pune remain 0
+        mockMvc.perform(get("/api/v1/products/{id}", prodId)
+                        .param("depotId", "depot_thane_main")
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stockQuantity").value(30))
+                .andExpect(jsonPath("$.data.totalGlobalStock").value(30));
+
+        mockMvc.perform(get("/api/v1/products/{id}", prodId)
+                        .param("depotId", puneDepotId)
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stockQuantity").value(0))
+                .andExpect(jsonPath("$.data.totalGlobalStock").value(30));
+
+        // Selling from Pune Chakan Depot must fail with 409 because Pune has 0 stock
+        mockMvc.perform(post("/api/v1/transactions")
+                        .header("Authorization", "Bearer " + opToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "txnType", "SELL",
+                                "depotId", puneDepotId,
+                                "billNumber", "BILL-DEP-PNQ-FAIL",
+                                "challanNumber", "CH-DEP-PNQ-FAIL",
+                                "items", List.of(Map.of("productId", prodId, "quantity", 5))
+                        ))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_STOCK"));
+
+        // Selling 10 from Thane succeeds -> Thane=20, Bhiwandi=0
+        mockMvc.perform(post("/api/v1/transactions")
+                        .header("Authorization", "Bearer " + opToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "txnType", "SELL",
+                                "depotId", "depot_thane_main",
+                                "billNumber", "BILL-DEP-THN-2",
+                                "challanNumber", "CH-DEP-THN-2",
+                                "items", List.of(Map.of("productId", prodId, "quantity", 10))
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.items[0].stockAfter").value(20));
+
+        // Verify depot filter on ledger
+        mockMvc.perform(get("/api/v1/transactions")
+                        .param("depotId", puneDepotId)
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(0)));
+    }
+
+    @Test
+    @DisplayName("Admin-only product edit and delete with RBAC enforcement and ledger archive safety")
+    void testAdminProductEditAndDeleteRbac() throws Exception {
+        String opToken = loginAndGetToken("operator1", "WeldStock@2026");
+        String adminToken = loginAndGetToken("admin", "WeldAdmin@2026");
+
+        String cleanProdId = createTestProduct(adminToken, "Admin Editable SKU", 0);
+        String historyProdId = createTestProduct(adminToken, "Admin Archive SKU", 12);
+
+        // Non-admin blocked from PUT and DELETE
+        mockMvc.perform(put("/api/v1/products/{id}", cleanProdId)
+                        .header("Authorization", "Bearer " + opToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Hacked Name",
+                                "categoryId", "cat_electrodes"
+                        ))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/v1/products/{id}", cleanProdId)
+                        .header("Authorization", "Bearer " + opToken))
+                .andExpect(status().isForbidden());
+
+        // Admin edits product metadata, depot stock, and image
+        byte[] sampleJpeg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F'};
+        mockMvc.perform(put("/api/v1/products/{id}", cleanProdId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "categoryId", "cat_filler_wires",
+                                "name", "Admin Edited MIG Wire",
+                                "brand", "ESAB",
+                                "sizeSpec", "1.2mm Spool",
+                                "unit", "Spools",
+                                "depotId", "depot_bhiwandi",
+                                "stockQuantity", 44,
+                                "minStockAlert", 6,
+                                "imageBase64", Base64.getEncoder().encodeToString(sampleJpeg),
+                                "imageContentType", "image/jpeg"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("Admin Edited MIG Wire"))
+                .andExpect(jsonPath("$.data.categoryId").value("cat_filler_wires"))
+                .andExpect(jsonPath("$.data.stockQuantity").value(44))
+                .andExpect(jsonPath("$.data.depotId").value("depot_bhiwandi"))
+                .andExpect(jsonPath("$.data.hasImage").value(true));
+
+        // Admin hard-deletes clean product (no ledger history)
+        mockMvc.perform(delete("/api/v1/products/{id}", cleanProdId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deleted").value(true))
+                .andExpect(jsonPath("$.data.archived").value(false));
+
+        mockMvc.perform(get("/api/v1/products/{id}", cleanProdId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
+
+        // Admin deletes product with ledger history -> archived softly, hidden from catalog
+        mockMvc.perform(delete("/api/v1/products/{id}", historyProdId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deleted").value(true))
+                .andExpect(jsonPath("$.data.archived").value(true));
+
+        mockMvc.perform(get("/api/v1/products/{id}", historyProdId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
     }
 
     private String createTestProduct(String token, String name, int openingStock) throws Exception {

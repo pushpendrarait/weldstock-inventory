@@ -26,6 +26,8 @@ import com.weldstock.inventory.model.CartMode
 import com.weldstock.inventory.model.Category
 import com.weldstock.inventory.model.Product
 import com.weldstock.inventory.ui.components.WeldIconCategory
+import com.weldstock.inventory.ui.components.WeldIconEdit
+import com.weldstock.inventory.ui.components.WeldIconTrash
 import com.weldstock.inventory.ui.theme.*
 import com.weldstock.inventory.util.ProductImageCache
 
@@ -36,6 +38,9 @@ fun ProductDetailSheet(
     currentCartQuantity: Int,
     activeCartMode: CartMode?,
     imageCache: ProductImageCache,
+    isAdmin: Boolean = false,
+    onEditProduct: (() -> Unit)? = null,
+    onDeleteProduct: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onStageQuantity: (CartMode, Int) -> Unit
 ) {
@@ -149,18 +154,59 @@ fun ProductDetailSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Current Warehouse Stock",
-                        color = Slate600,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Column {
+                        Text(
+                            text = "Depot Stock (${product.depotName ?: "Active Depot"})",
+                            color = Slate600,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (product.totalGlobalStock != product.stockQuantity) {
+                            Text(
+                                text = "All Depots Total: ${product.totalGlobalStock} ${product.unit}",
+                                color = Slate400,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                     Text(
                         text = "${product.stockQuantity} ${product.unit}",
                         color = if (product.isLowStock) InstamartOrange else BrandEmeraldDark,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
+                }
+
+                if (isAdmin && (onEditProduct != null || onDeleteProduct != null)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (onEditProduct != null) {
+                            OutlinedButton(
+                                onClick = onEditProduct,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, ElectricBlue)
+                            ) {
+                                WeldIconEdit(tint = ElectricBlue, size = 15.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Edit Product", color = ElectricBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (onDeleteProduct != null) {
+                            OutlinedButton(
+                                onClick = onDeleteProduct,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, SellCrimson)
+                            ) {
+                                WeldIconTrash(tint = SellCrimson, size = 15.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Delete Product", color = SellCrimson, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
 
                 // Action Mode Selector (+ Add vs - Sell)

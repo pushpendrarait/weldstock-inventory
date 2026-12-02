@@ -39,6 +39,9 @@ fun ProductCard(
     onIncrementCart: () -> Unit,
     onDecrementCart: () -> Unit,
     onQuantityBadgeClick: () -> Unit,
+    isAdmin: Boolean = false,
+    onEditClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val accent = parseHexColorOrDefault(categoryAccentHex, BrandEmerald)
@@ -312,6 +315,60 @@ fun ProductCard(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
+                    }
+                }
+            }
+
+            if (isAdmin && (onEditClick != null || onDeleteClick != null)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onEditClick != null) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ElectricBlueTint)
+                                .border(1.dp, ElectricBlue.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                .clickable(onClick = onEditClick)
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            WeldIconEdit(tint = ElectricBlue, size = 14.dp)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Edit",
+                                color = ElectricBlue,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (onDeleteClick != null) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SellCrimsonLight)
+                                .border(1.dp, SellCrimsonBorder, RoundedCornerShape(8.dp))
+                                .clickable(onClick = onDeleteClick)
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            WeldIconTrash(tint = SellCrimson, size = 14.dp)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Delete",
+                                color = SellCrimson,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

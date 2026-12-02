@@ -10,11 +10,14 @@ public record ProductResponse(
         String sizeSpec,
         String unit,
         int stockQuantity,
+        int totalGlobalStock,
         int minStockAlert,
         boolean lowStock,
         boolean hasImage,
         String imageUrl,
         boolean active,
+        String depotId,
+        String depotName,
         long createdAt,
         long updatedAt
 ) {}

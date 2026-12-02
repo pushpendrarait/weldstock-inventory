@@ -149,3 +149,47 @@ CREATE INDEX IF NOT EXISTS idx_weld_audit_logs_action ON weld_audit_logs (action
 CREATE INDEX IF NOT EXISTS idx_weld_audit_logs_actor_uid ON weld_audit_logs (actor_uid);
 CREATE INDEX IF NOT EXISTS idx_weld_audit_logs_entity ON weld_audit_logs (entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_weld_audit_logs_created_at ON weld_audit_logs (created_at);
+
+-- 8. weld_depots (Multi-Depot / Warehouse Locations)
+CREATE TABLE IF NOT EXISTS weld_depots (
+    depot_id VARCHAR(255) PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    code VARCHAR(64),
+    location VARCHAR(255),
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by VARCHAR(255),
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    CONSTRAINT uq_weld_depots_name UNIQUE (name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_weld_depots_display_order ON weld_depots (display_order);
+
+-- 9. weld_depot_inventory (Per-Depot Independent Product Stock Levels)
+CREATE TABLE IF NOT EXISTS weld_depot_inventory (
+    inventory_id VARCHAR(255) PRIMARY KEY,
+    depot_id VARCHAR(255) NOT NULL,
+    product_id VARCHAR(255) NOT NULL,
+    stock_quantity INTEGER NOT NULL DEFAULT 0,
+    min_stock_alert INTEGER NOT NULL DEFAULT 10,
+    updated_at BIGINT NOT NULL,
+    CONSTRAINT fk_weld_depot_inv_depot FOREIGN KEY (depot_id)
+        REFERENCES weld_depots (depot_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_weld_depot_inv_product FOREIGN KEY (product_id)
+        REFERENCES weld_products (product_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT uq_weld_depot_product UNIQUE (depot_id, product_id),
+    CONSTRAINT chk_weld_depot_inv_stock_nonneg CHECK (stock_quantity >= 0),
+    CONSTRAINT chk_weld_depot_inv_min_alert_nonneg CHECK (min_stock_alert >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_weld_depot_inv_depot_id ON weld_depot_inventory (depot_id);
+CREATE INDEX IF NOT EXISTS idx_weld_depot_inv_product_id ON weld_depot_inventory (product_id);
+
+-- 10. Idempotent depot tracking columns on weld_inventory_transactions
+ALTER TABLE weld_inventory_transactions ADD COLUMN IF NOT EXISTS depot_id VARCHAR(255);
+ALTER TABLE weld_inventory_transactions ADD COLUMN IF NOT EXISTS depot_name VARCHAR(255);
+CREATE INDEX IF NOT EXISTS idx_weld_txns_depot_id ON weld_inventory_transactions (depot_id);

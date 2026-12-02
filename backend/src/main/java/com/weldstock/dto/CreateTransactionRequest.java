@@ -26,6 +26,8 @@ public class CreateTransactionRequest {
     @JsonAlias("commentText")
     private String comment;
 
+    private String depotId;
+
     @NotEmpty(message = "At least one transaction item is required")
     @Valid
     private List<TransactionItemRequest> items;
@@ -43,6 +45,9 @@ public class CreateTransactionRequest {
 
     public String getComment() { return comment; }
     public void setComment(String comment) { this.comment = comment; }
+
+    public String getDepotId() { return depotId; }
+    public void setDepotId(String depotId) { this.depotId = depotId; }
 
     public List<TransactionItemRequest> getItems() { return items; }
     public void setItems(List<TransactionItemRequest> items) { this.items = items; }

@@ -11,7 +11,7 @@
     "redirects": [
       {
         "source": "/downloads/weldstock-inventory-testing.apk",
-        "destination": "https://github.com/pushpendrarait/weldstock-inventory/releases/download/v1.0.0-qa/weldstock-inventory-testing.apk",
+        "destination": "https://github.com/pushpendrarait/weldstock-inventory/releases/download/v1.1.0-qa/weldstock-inventory-testing.apk",
         "type": 302
       }
     ],

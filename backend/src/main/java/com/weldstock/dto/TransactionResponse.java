@@ -8,6 +8,8 @@ public record TransactionResponse(
         String billNumber,
         String challanNumber,
         String comment,
+        String depotId,
+        String depotName,
         int totalItems,
         int totalUnits,
         String createdByUid,

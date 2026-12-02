@@ -89,6 +89,8 @@ class NeonDataSourceConfigTest {
 
             List<String> expectedTables = List.of(
                     "weld_users",
+                    "weld_depots",
+                    "weld_depot_inventory",
                     "weld_categories",
                     "weld_products",
                     "weld_product_images",

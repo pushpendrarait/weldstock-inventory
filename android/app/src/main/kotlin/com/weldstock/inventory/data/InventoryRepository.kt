@@ -27,6 +27,12 @@ class InventoryRepository(
     private val _currentUser = MutableStateFlow<UserProfile?>(null)
     val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
 
+    private val _depots = MutableStateFlow<List<Depot>>(emptyList())
+    val depots: StateFlow<List<Depot>> = _depots.asStateFlow()
+
+    private val _selectedDepot = MutableStateFlow<Depot?>(null)
+    val selectedDepot: StateFlow<Depot?> = _selectedDepot.asStateFlow()
+
     private val _categories = MutableStateFlow<List<Category>>(emptyList())
     val categories: StateFlow<List<Category>> = _categories.asStateFlow()
 
@@ -59,7 +65,6 @@ class InventoryRepository(
             _currentUser.value = savedUser
         }
 
-        // Pre-warm Render container & verify connectivity
         checkHealth()
 
         if (_currentUser.value != null) {
@@ -135,18 +140,38 @@ class InventoryRepository(
         cartManager.clear()
         imageCache.clear()
         _currentUser.value = null
+        _depots.value = emptyList()
+        _selectedDepot.value = null
         _categories.value = emptyList()
         _products.value = emptyList()
         _transactions.value = emptyList()
         _catalogError.value = null
     }
 
-    suspend fun refreshCatalog() {
+    suspend fun refreshCatalog(depotIdOverride: String? = null) {
         _isCatalogLoading.value = true
         _catalogError.value = null
         try {
-            val catResult = apiClient.fetchCategories()
-            val prodResult = apiClient.fetchProducts()
+            val depotResult = apiClient.fetchDepots()
+            val desiredDepotId = depotIdOverride ?: _selectedDepot.value?.depotId ?: prefs?.getSelectedDepotId()
+            var resolvedDepotId = desiredDepotId
+
+            if (depotResult.isSuccess) {
+                val list = depotResult.getOrThrow()
+                _depots.value = list
+                val matched = list.firstOrNull { it.depotId == desiredDepotId }
+                    ?: list.firstOrNull { it.defaultDepot }
+                    ?: list.firstOrNull()
+                _selectedDepot.value = matched
+                resolvedDepotId = matched?.depotId
+                if (resolvedDepotId != null) {
+                    prefs?.saveSelectedDepotId(resolvedDepotId)
+                }
+                _isBackendConnected.value = true
+            }
+
+            val catResult = apiClient.fetchCategories(depotId = resolvedDepotId)
+            val prodResult = apiClient.fetchProducts(depotId = resolvedDepotId)
 
             if (catResult.isSuccess) {
                 _categories.value = catResult.getOrThrow()
@@ -159,7 +184,7 @@ class InventoryRepository(
                 _isBackendConnected.value = true
             }
 
-            val err = prodResult.exceptionOrNull() ?: catResult.exceptionOrNull()
+            val err = prodResult.exceptionOrNull() ?: catResult.exceptionOrNull() ?: depotResult.exceptionOrNull()
             if (err != null) {
                 if (err is WeldApiException && err.isUnauthorized) {
                     logout()
@@ -172,10 +197,36 @@ class InventoryRepository(
         }
     }
 
-    suspend fun refreshLedger(typeFilter: CartMode? = null, query: String? = null) {
+    suspend fun selectDepot(depot: Depot, clearCart: Boolean = true) {
+        if (clearCart) {
+            cartManager.clear()
+        }
+        _selectedDepot.value = depot
+        prefs?.saveSelectedDepotId(depot.depotId)
+        refreshCatalog(depot.depotId)
+    }
+
+    suspend fun createDepot(
+        name: String,
+        code: String?,
+        location: String?
+    ): Result<Depot> {
+        val result = apiClient.createDepot(name, code, location)
+        if (result.isSuccess) {
+            val created = result.getOrThrow()
+            refreshCatalog(created.depotId)
+        }
+        return result
+    }
+
+    suspend fun refreshLedger(
+        typeFilter: CartMode? = null,
+        query: String? = null,
+        depotId: String? = null
+    ) {
         _isLedgerLoading.value = true
         try {
-            val res = apiClient.fetchTransactions(typeFilter = typeFilter, query = query)
+            val res = apiClient.fetchTransactions(typeFilter = typeFilter, query = query, depotId = depotId)
             if (res.isSuccess) {
                 _transactions.value = res.getOrThrow()
             } else {
@@ -201,6 +252,7 @@ class InventoryRepository(
         minStockAlert: Int,
         imageBytes: ByteArray?
     ): Result<Product> {
+        val activeDepotId = _selectedDepot.value?.depotId
         val result = apiClient.createProduct(
             categoryId = categoryId,
             newCategoryName = newCategoryName,
@@ -211,6 +263,7 @@ class InventoryRepository(
             unit = unit,
             openingStock = openingStock,
             minStockAlert = minStockAlert,
+            depotId = activeDepotId,
             imageBytes = imageBytes
         )
         if (result.isSuccess) {
@@ -218,10 +271,63 @@ class InventoryRepository(
             if (imageBytes != null && created.hasImage) {
                 imageCache.putPreviewBytes(created.productId, created.updatedAtMs, imageBytes)
             }
-            refreshCatalog()
+            refreshCatalog(activeDepotId)
             if (openingStock > 0) {
                 refreshLedger()
             }
+        }
+        return result
+    }
+
+    suspend fun updateProduct(
+        productId: String,
+        categoryId: String?,
+        newCategoryName: String?,
+        name: String,
+        brand: String?,
+        sizeSpec: String?,
+        sku: String?,
+        unit: String,
+        stockQuantity: Int?,
+        minStockAlert: Int,
+        imageBytes: ByteArray?,
+        removeImage: Boolean
+    ): Result<Product> {
+        val activeDepotId = _selectedDepot.value?.depotId
+        val result = apiClient.updateProduct(
+            productId = productId,
+            categoryId = categoryId,
+            newCategoryName = newCategoryName,
+            name = name,
+            brand = brand,
+            sizeSpec = sizeSpec,
+            sku = sku,
+            unit = unit,
+            depotId = activeDepotId,
+            stockQuantity = stockQuantity,
+            minStockAlert = minStockAlert,
+            imageBytes = imageBytes,
+            removeImage = removeImage
+        )
+        if (result.isSuccess) {
+            val updated = result.getOrThrow()
+            if (removeImage) {
+                imageCache.evict(productId)
+            } else if (imageBytes != null && updated.hasImage) {
+                imageCache.putPreviewBytes(updated.productId, updated.updatedAtMs, imageBytes)
+            }
+            refreshCatalog(activeDepotId)
+        }
+        return result
+    }
+
+    suspend fun deleteProduct(productId: String): Result<Boolean> {
+        val activeDepotId = _selectedDepot.value?.depotId
+        val result = apiClient.deleteProduct(productId)
+        if (result.isSuccess) {
+            cartManager.removeItem(productId)
+            imageCache.evict(productId)
+            refreshCatalog(activeDepotId)
         }
         return result
     }
@@ -237,23 +343,24 @@ class InventoryRepository(
             return Result.failure(IllegalStateException("Cart has no items"))
         }
 
+        val activeDepotId = _selectedDepot.value?.depotId
         val result = apiClient.submitTransaction(
             txnType = activeMode,
             billNumber = billNumber,
             challanNumber = challanNumber,
             comment = comment,
-            items = cartState.itemList
+            items = cartState.itemList,
+            depotId = activeDepotId
         )
 
         if (result.isSuccess) {
             cartManager.clear()
-            refreshCatalog()
+            refreshCatalog(activeDepotId)
             refreshLedger()
         } else {
             val err = result.exceptionOrNull()
             if (err is WeldApiException && err.isInsufficientStock) {
-                // Immediately refresh catalog so live stock counts update for operator
-                refreshCatalog()
+                refreshCatalog(activeDepotId)
             }
         }
         return result

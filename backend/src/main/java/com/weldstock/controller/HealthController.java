@@ -34,6 +34,7 @@ public class HealthController {
             dbConnected = false;
         }
 
+        long depotsCount = dbConnected ? safeCount("SELECT COUNT(*) FROM weld_depots WHERE is_active = TRUE") : 0L;
         long categoriesCount = dbConnected ? safeCount("SELECT COUNT(*) FROM weld_categories") : 0L;
         long productsCount = dbConnected ? safeCount("SELECT COUNT(*) FROM weld_products WHERE is_active = TRUE") : 0L;
         long transactionsCount = dbConnected ? safeCount("SELECT COUNT(*) FROM weld_inventory_transactions") : 0L;
@@ -45,6 +46,7 @@ public class HealthController {
         payload.put("runtime", "Java 21 LTS + Spring Boot 3.2.3");
         payload.put("database", dataSourceConfig.getDatabaseEngine());
         payload.put("dbConnected", dbConnected);
+        payload.put("depotsCount", depotsCount);
         payload.put("categoriesCount", categoriesCount);
         payload.put("productsCount", productsCount);
         payload.put("transactionsCount", transactionsCount);

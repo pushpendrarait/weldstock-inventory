@@ -169,6 +169,10 @@ public class ProductImageService {
         }
     }
 
+    public void deleteImageBytes(String productId) {
+        jdbcTemplate.update("DELETE FROM weld_product_images WHERE product_id = ?", productId);
+    }
+
     @Transactional(readOnly = true)
     public StoredImage getImage(String productId) {
         WeldProduct product = productRepository.findByProductIdAndActiveTrue(productId)

@@ -10,7 +10,7 @@
 
 ## 1. Architecture & Persistence Overview
 
-WeldStock Inventory uses a **7-table relational schema** hosted on **Neon Serverless PostgreSQL (PG 15/16)** for production cloud persistence, while remaining **100% DDL and query compatible with embedded H2 in PostgreSQL mode** (`MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE`) for fast, isolated Maven unit and integration testing.
+WeldStock Inventory uses a **9-table multi-depot relational schema** hosted on **Neon Serverless PostgreSQL (PG 15/16)** for production cloud persistence, while remaining **100% DDL and query compatible with embedded H2 in PostgreSQL mode** (`MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE`) for fast, isolated Maven unit and integration testing.
 
 ### 1.1 Key Design Conventions
 - **UTC Epoch Millisecond Timestamps (`BIGINT`):** All timestamps (`created_at`, `updated_at`) are stored as signed 64-bit integers (`BIGINT`) representing UTC epoch milliseconds (`System.currentTimeMillis()`), eliminating timezone drift across Render containers, Neon instances, and Android clients (`Asia/Kolkata` display formatting happens at the presentation layer).
@@ -55,8 +55,11 @@ spring.sql.init.mode=never
 
 ```mermaid
 erDiagram
+    weld_depots ||--o{ weld_depot_inventory : "tracks stock (depot_id)"
+    weld_depots ||--o{ weld_inventory_transactions : "scopes batches (depot_id)"
     weld_categories ||--o{ weld_products : "categorizes (category_id)"
     weld_products ||--o| weld_product_images : "stores photo (product_id)"
+    weld_products ||--o{ weld_depot_inventory : "per-depot stock (product_id)"
     weld_products ||--o{ weld_inventory_transaction_items : "tracks movements (product_id)"
     weld_inventory_transactions ||--|{ weld_inventory_transaction_items : "contains lines (txn_id)"
     weld_users ||--o{ weld_inventory_transactions : "submits (created_by_uid)"
@@ -117,7 +120,9 @@ All checkout operations run inside a single Spring `@Transactional(isolation = I
 
 ---
 
-## 5. Complete Relational Table & Index Specifications (7 Tables)
+## 5. Complete Relational Table & Index Specifications (9 Tables)
+
+> **Multi-Depot Extension:** `weld_depots` and `weld_depot_inventory` store independent per-depot stock quantities locked with `SELECT ... FOR UPDATE` on `(depot_id, product_id)`, while `weld_products.stock_quantity` tracks the synced aggregate total across active depots and `weld_inventory_transactions` records `depot_id` and `depot_name` on every batch.
 
 ### 5.1 `weld_users`
 Stores authenticated depot operators and administrators for username/password + JWT authentication.
@@ -204,6 +209,8 @@ Stores the checkout header for every single-mode `+ ADD` or `- SELL` inventory b
 | Column | SQL Type | Constraints / Default | Nullable | Description / Java Mapping |
 | :--- | :--- | :--- | :--- | :--- |
 | `txn_id` | `VARCHAR(255)` | `PRIMARY KEY` | `NO` | Unique transaction UUID / ID |
+| `depot_id` | `VARCHAR(255)` | `FK -> weld_depots(depot_id)` | `YES` | Depot where the batch occurred (`depot_thane_main`, etc.) |
+| `depot_name` | `VARCHAR(255)` | — | `YES` | Denormalized depot name snapshot |
 | `txn_type` | `VARCHAR(16)` | — | `NO` | Canonical mode: `'ADD'` or `'SELL'` |
 | `bill_number` | `VARCHAR(128)` | — | `NO` | Mandatory supplier/sales invoice number |
 | `challan_number` | `VARCHAR(128)` | — | `NO` | Mandatory delivery/dispatch challan number |
@@ -256,6 +263,38 @@ Append-only operational and security audit log covering logins, category/product
 
 ---
 
+### 5.8 `weld_depots`
+Warehouse / distribution depots allowing isolated inventory tracking and billing per branch.
+
+| Column | SQL Type | Constraints / Default | Nullable | Description / Java Mapping |
+| :--- | :--- | :--- | :--- | :--- |
+| `depot_id` | `VARCHAR(255)` | `PRIMARY KEY` | `NO` | Stable depot ID (`depot_thane_main`) |
+| `name` | `VARCHAR(255)` | `UNIQUE (uq_weld_depots_name)` | `NO` | Depot display name (`Thane Main Depot`) |
+| `code` | `VARCHAR(64)` | — | `YES` | Short branch code (`THN-01`) |
+| `location` | `VARCHAR(255)` | — | `YES` | Street/industrial estate address |
+| `is_default` | `BOOLEAN` | `DEFAULT FALSE` | `NO` | Default depot selected at login |
+| `display_order` | `INTEGER` | `DEFAULT 0` | `NO` | Switcher sort order |
+| `is_active` | `BOOLEAN` | `DEFAULT TRUE` | `NO` | Active visibility flag |
+| `created_by` | `VARCHAR(255)` | — | `YES` | Admin creator `uid` or `'system'` |
+| `created_at` | `BIGINT` | — | `NO` | UTC epoch milliseconds |
+| `updated_at` | `BIGINT` | — | `NO` | UTC epoch milliseconds |
+
+---
+
+### 5.9 `weld_depot_inventory`
+Per-depot live stock ledger locked atomically during every checkout batch (`UNIQUE(depot_id, product_id)`).
+
+| Column | SQL Type | Constraints / Default | Nullable | Description / Java Mapping |
+| :--- | :--- | :--- | :--- | :--- |
+| `inventory_id` | `VARCHAR(255)` | `PRIMARY KEY` | `NO` | Surrogate key for depot stock row |
+| `depot_id` | `VARCHAR(255)` | `FK -> weld_depots(depot_id)` | `NO` | Target warehouse depot |
+| `product_id` | `VARCHAR(255)` | `FK -> weld_products(product_id)` | `NO` | Referenced SKU |
+| `stock_quantity` | `INTEGER` | `DEFAULT 0`, `CHECK (stock_quantity >= 0)` | `NO` | Per-depot on-hand balance (`0` on clean init) |
+| `min_stock_alert` | `INTEGER` | `DEFAULT 10` | `NO` | Per-depot low-stock alert threshold |
+| `updated_at` | `BIGINT` | — | `NO` | UTC epoch milliseconds |
+
+---
+
 ## 6. Startup Seed Dataset Specification (`DataSeeder`)
 
 Because password hashes require live `BCryptPasswordEncoder` generation, `schema.sql` contains zero DML rows. On application startup (after `schema.sql` runs), the Java `DataSeeder` inserts the following baseline records idempotently (checking existence by `username` / `category_id` / `product_id` so re-runs never duplicate or overwrite live stock edits).
@@ -279,47 +318,49 @@ Because password hashes require live `BCryptPasswordEncoder` generation, `schema
 | `cat_holders_spares` | `Holders & Cable Spares` | `Heavy-duty electrode holders, earth clamps & copper welding cables` | `electrode_holder` | `#6A1B9A` | `5` |
 | `cat_gas_torches` | `Gas Regulators & Torches` | `Oxygen/Argon/CO2 pressure regulators, flowmeters & cutting torches` | `gas_torch` | `#00838F` | `6` |
 
-### 6.3 Starter Product Catalog (`weld_products`)
+### 6.3 Starter Product Catalog (`weld_products` — Clean `0` Opening Stock)
+
+All starter catalog items initialize with `stock_quantity = 0` across every seeded depot (`depot_thane_main`, `depot_bhiwandi`, `depot_navi_mumbai`) so warehouse operators start cleanly and build live depot balances through `+ ADD` receipts or Admin edits.
 
 #### Category 1: `Welding Electrodes` (`cat_electrodes`)
 | `product_id` | `name` | `sku` | `brand` | `size_spec` | `unit` | `stock_quantity` | `min_stock_alert` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `prod_elec_mangalam_6013` | `Mangalam 6013` | `MNG-6013-315` | `Mangalam` | `3.15mm x 350mm (MS Rutile)` | `Boxes` | `120` | `20` |
-| `prod_elec_mangalam_7018` | `Mangalam 7018` | `MNG-7018-315` | `Mangalam` | `3.15mm x 450mm (Low Hydrogen)` | `Boxes` | `85` | `15` |
-| `prod_elec_esab_e6013` | `ESAB Ferrods E6013` | `ESB-FER-6013-250` | `ESAB` | `2.50mm x 350mm` | `Boxes` | `95` | `20` |
-| `prod_elec_ador_kingbond` | `Ador Kingbond` | `ADR-KB-6013-315` | `Ador Welding` | `3.15mm x 350mm (E6013)` | `Boxes` | `110` | `20` |
+| `prod_elec_mangalam_6013` | `Mangalam 6013` | `MNG-6013-315` | `Mangalam` | `3.15mm x 350mm (MS Rutile)` | `Boxes` | `0` | `20` |
+| `prod_elec_mangalam_7018` | `Mangalam 7018` | `MNG-7018-315` | `Mangalam` | `3.15mm x 450mm (Low Hydrogen)` | `Boxes` | `0` | `15` |
+| `prod_elec_esab_e6013` | `ESAB Ferrods E6013` | `ESB-FER-6013-250` | `ESAB` | `2.50mm x 350mm` | `Boxes` | `0` | `20` |
+| `prod_elec_ador_kingbond` | `Ador Kingbond` | `ADR-KB-6013-315` | `Ador Welding` | `3.15mm x 350mm (E6013)` | `Boxes` | `0` | `20` |
 
 #### Category 2: `MIG & TIG Filler Wires` (`cat_filler_wires`)
 | `product_id` | `name` | `sku` | `brand` | `size_spec` | `unit` | `stock_quantity` | `min_stock_alert` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `prod_wire_esab_er70s6_08` | `ESAB Autrod ER70S-6 MIG Wire` | `ESB-MIG-70S6-08` | `ESAB` | `0.8mm x 15kg Spool` | `Spools` | `42` | `10` |
-| `prod_wire_ador_er70s6_12` | `Ador Migweld ER70S-6` | `ADR-MIG-70S6-12` | `Ador Welding` | `1.2mm x 15kg Spool` | `Spools` | `36` | `8` |
-| `prod_wire_dh_tig_308l` | `D&H TIG Filler Rod ER308L` | `DH-TIG-308L-24` | `D&H Secheron` | `2.4mm x 1000mm (5kg Tube)` | `Tubes` | `28` | `8` |
+| `prod_wire_esab_er70s6_08` | `ESAB Autrod ER70S-6 MIG Wire` | `ESB-MIG-70S6-08` | `ESAB` | `0.8mm x 15kg Spool` | `Spools` | `0` | `10` |
+| `prod_wire_ador_er70s6_12` | `Ador Migweld ER70S-6` | `ADR-MIG-70S6-12` | `Ador Welding` | `1.2mm x 15kg Spool` | `Spools` | `0` | `8` |
+| `prod_wire_dh_tig_308l` | `D&H TIG Filler Rod ER308L` | `DH-TIG-308L-24` | `D&H Secheron` | `2.4mm x 1000mm (5kg Tube)` | `Tubes` | `0` | `8` |
 
 #### Category 3: `Cutting & Grinding Wheels` (`cat_cutting_grinding`)
 | `product_id` | `name` | `sku` | `brand` | `size_spec` | `unit` | `stock_quantity` | `min_stock_alert` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `prod_wheel_norton_cut4` | `Norton Cut-Off Wheel 4 Inch` | `NRT-CUT-107-12` | `Norton` | `107 x 1.2 x 16mm (25 Pcs/Box)` | `Boxes` | `64` | `15` |
-| `prod_wheel_bosch_grind4` | `Bosch Expert Grinding Disc` | `BSH-GRD-100-60` | `Bosch` | `100 x 6.0 x 16mm (10 Pcs/Box)` | `Boxes` | `48` | `12` |
-| `prod_wheel_cumi_flap60` | `Cumi Zirconia Flap Disc Grit 60` | `CMI-FLP-100-60` | `Cumi` | `100 x 16mm Grit 60` | `Pieces` | `90` | `20` |
+| `prod_wheel_norton_cut4` | `Norton Cut-Off Wheel 4 Inch` | `NRT-CUT-107-12` | `Norton` | `107 x 1.2 x 16mm (25 Pcs/Box)` | `Boxes` | `0` | `15` |
+| `prod_wheel_bosch_grind4` | `Bosch Expert Grinding Disc` | `BSH-GRD-100-60` | `Bosch` | `100 x 6.0 x 16mm (10 Pcs/Box)` | `Boxes` | `0` | `12` |
+| `prod_wheel_cumi_flap60` | `Cumi Zirconia Flap Disc Grit 60` | `CMI-FLP-100-60` | `Cumi` | `100 x 16mm Grit 60` | `Pieces` | `0` | `20` |
 
 #### Category 4: `Welding Safety Gear` (`cat_safety_gear`)
 | `product_id` | `name` | `sku` | `brand` | `size_spec` | `unit` | `stock_quantity` | `min_stock_alert` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `prod_safe_karam_helmet` | `Karam Auto-Darkening Helmet` | `KRM-HLM-DIN13` | `Karam` | `DIN 9-13 Solar Auto-Shade` | `Pieces` | `22` | `5` |
-| `prod_safe_udyogi_gloves` | `Udyogi Split Leather Gloves` | `UDY-GLV-16KV` | `Udyogi` | `16-Inch Kevlar Stitched` | `Pairs` | `75` | `15` |
-| `prod_safe_3m_goggles` | `3M Clear Safety Goggles` | `3M-GOG-AFUV` | `3M` | `Anti-Fog Polycarbonate UV/IR` | `Pieces` | `54` | `12` |
+| `prod_safe_karam_helmet` | `Karam Auto-Darkening Helmet` | `KRM-HLM-DIN13` | `Karam` | `DIN 9-13 Solar Auto-Shade` | `Pieces` | `0` | `5` |
+| `prod_safe_udyogi_gloves` | `Udyogi Split Leather Gloves` | `UDY-GLV-16KV` | `Udyogi` | `16-Inch Kevlar Stitched` | `Pairs` | `0` | `15` |
+| `prod_safe_3m_goggles` | `3M Clear Safety Goggles` | `3M-GOG-AFUV` | `3M` | `Anti-Fog Polycarbonate UV/IR` | `Pieces` | `0` | `12` |
 
 #### Category 5: `Holders & Cable Spares` (`cat_holders_spares`)
 | `product_id` | `name` | `sku` | `brand` | `size_spec` | `unit` | `stock_quantity` | `min_stock_alert` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `prod_spare_esab_holder600` | `ESAB Handy 600A Electrode Holder` | `ESB-HLD-600A` | `ESAB` | `Heavy Brass Jaw 600A` | `Pieces` | `30` | `8` |
-| `prod_spare_earth_clamp500` | `Heavy Duty 500A Earth Clamp` | `WLD-ECL-500A` | `WeldCraft` | `Copper Braided 500A` | `Pieces` | `34` | `8` |
-| `prod_spare_finolex_cable50` | `Finolex Copper Welding Cable` | `FNL-CBL-50SQ10` | `Finolex` | `50 sq.mm HOFR (10m Roll)` | `Rolls` | `18` | `5` |
+| `prod_spare_esab_holder600` | `ESAB Handy 600A Electrode Holder` | `ESB-HLD-600A` | `ESAB` | `Heavy Brass Jaw 600A` | `Pieces` | `0` | `8` |
+| `prod_spare_earth_clamp500` | `Heavy Duty 500A Earth Clamp` | `WLD-ECL-500A` | `WeldCraft` | `Copper Braided 500A` | `Pieces` | `0` | `8` |
+| `prod_spare_finolex_cable50` | `Finolex Copper Welding Cable` | `FNL-CBL-50SQ10` | `Finolex` | `50 sq.mm HOFR (10m Roll)` | `Rolls` | `0` | `5` |
 
 #### Category 6: `Gas Regulators & Torches` (`cat_gas_torches`)
 | `product_id` | `name` | `sku` | `brand` | `size_spec` | `unit` | `stock_quantity` | `min_stock_alert` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `prod_gas_messer_oxy_reg` | `Messer Double-Stage Oxygen Regulator` | `MSR-REG-O2DS` | `Messer` | `Brass Forged Dual Gauge` | `Pieces` | `16` | `5` |
-| `prod_gas_esab_argon_flow` | `ESAB Argon/CO2 Flowmeter` | `ESB-FLW-ARCO2` | `ESAB` | `0-25 LPM MIG/TIG Tube` | `Pieces` | `14` | `4` |
-| `prod_gas_nm250_torch` | `NM-250 Gas Cutting Torch Set` | `WLD-TCH-NM250` | `Victor/WeldCraft` | `Heavy Brass Cutter + 3 Nozzles` | `Sets` | `12` | `4` |
+| `prod_gas_messer_oxy_reg` | `Messer Double-Stage Oxygen Regulator` | `MSR-REG-O2DS` | `Messer` | `Brass Forged Dual Gauge` | `Pieces` | `0` | `5` |
+| `prod_gas_esab_argon_flow` | `ESAB Argon/CO2 Flowmeter` | `ESB-FLW-ARCO2` | `ESAB` | `0-25 LPM MIG/TIG Tube` | `Pieces` | `0` | `4` |
+| `prod_gas_nm250_torch` | `NM-250 Gas Cutting Torch Set` | `WLD-TCH-NM250` | `Victor/WeldCraft` | `Heavy Brass Cutter + 3 Nozzles` | `Sets` | `0` | `4` |

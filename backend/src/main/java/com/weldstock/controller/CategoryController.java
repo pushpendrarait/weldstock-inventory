@@ -31,8 +31,9 @@ public class CategoryController {
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<CategoryResponse>>> listCategories(
-            @RequestParam(value = "q", required = false) String q) {
-        List<CategoryResponse> categories = categoryService.listCategories(q);
+            @RequestParam(value = "q", required = false) String q,
+            @RequestParam(value = "depotId", required = false) String depotId) {
+        List<CategoryResponse> categories = categoryService.listCategories(q, depotId);
         return ResponseEntity.ok(ApiResponse.ok("Categories retrieved successfully", categories));
     }
 

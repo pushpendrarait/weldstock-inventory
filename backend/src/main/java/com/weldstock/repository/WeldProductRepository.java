@@ -18,6 +18,8 @@ public interface WeldProductRepository extends JpaRepository<WeldProduct, String
 
     boolean existsBySkuIgnoreCaseAndActiveTrue(String sku);
 
+    boolean existsBySkuIgnoreCaseAndActiveTrueAndProductIdNot(String sku, String productId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM WeldProduct p WHERE p.productId = :productId")
     Optional<WeldProduct> findByIdForUpdate(@Param("productId") String productId);

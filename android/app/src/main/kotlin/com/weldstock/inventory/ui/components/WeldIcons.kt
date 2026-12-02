@@ -258,3 +258,41 @@ fun WeldIconCategory(iconKey: String, tint: Color, modifier: Modifier = Modifier
         }
     }
 }
+
+@Composable
+fun WeldIconEdit(tint: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = this.size.minDimension * 0.11f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p = Path().apply {
+            moveTo(w * 0.68f, h * 0.16f)
+            lineTo(w * 0.84f, h * 0.32f)
+            lineTo(w * 0.34f, h * 0.82f)
+            lineTo(w * 0.16f, h * 0.84f)
+            lineTo(w * 0.18f, h * 0.66f)
+            close()
+        }
+        drawPath(path = p, color = tint, style = stroke)
+        drawLine(color = tint, start = Offset(w * 0.56f, h * 0.28f), end = Offset(w * 0.72f, h * 0.44f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun WeldIconDepot(tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = this.size.minDimension * 0.10f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val roof = Path().apply {
+            moveTo(w * 0.12f, h * 0.42f)
+            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.88f, h * 0.42f)
+        }
+        drawPath(path = roof, color = tint, style = stroke)
+        drawRect(color = tint, topLeft = Offset(w * 0.18f, h * 0.42f), size = Size(w * 0.64f, h * 0.42f), style = stroke)
+        drawRect(color = tint, topLeft = Offset(w * 0.36f, h * 0.56f), size = Size(w * 0.28f, h * 0.28f), style = stroke)
+    }
+}

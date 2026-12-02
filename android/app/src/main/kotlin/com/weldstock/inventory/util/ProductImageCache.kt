@@ -62,6 +62,14 @@ class ProductImageCache(
         }
     }
 
+    suspend fun evict(productId: String) {
+        val prefix = "${productId}_"
+        mutex.withLock {
+            cache.keys.removeAll { it.startsWith(prefix) }
+            failedKeys.removeAll { it.startsWith(prefix) }
+        }
+    }
+
     suspend fun clear() {
         mutex.withLock {
             cache.clear()

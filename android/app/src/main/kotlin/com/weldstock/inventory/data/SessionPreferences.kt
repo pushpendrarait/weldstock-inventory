@@ -55,9 +55,23 @@ class SessionPreferences(context: Context) {
             .apply()
     }
 
+    fun saveSelectedDepotId(depotId: String?) {
+        val editor = prefs.edit()
+        if (depotId.isNullOrBlank()) {
+            editor.remove(KEY_SELECTED_DEPOT_ID)
+        } else {
+            editor.putString(KEY_SELECTED_DEPOT_ID, depotId.trim())
+        }
+        editor.apply()
+    }
+
+    fun getSelectedDepotId(): String? =
+        prefs.getString(KEY_SELECTED_DEPOT_ID, null)?.takeIf { it.isNotBlank() }
+
     companion object {
         private const val PREFS_NAME = "weldstock_inventory_prefs"
         private const val KEY_BACKEND_URL = "backend_url"
+        private const val KEY_SELECTED_DEPOT_ID = "selected_depot_id"
         private const val KEY_JWT_TOKEN = "jwt_token"
         private const val KEY_UID = "user_uid"
         private const val KEY_USERNAME = "user_username"

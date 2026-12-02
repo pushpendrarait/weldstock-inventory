@@ -3,10 +3,13 @@ package com.weldstock.service;
 import com.weldstock.dto.CategoryResponse;
 import com.weldstock.dto.CreateCategoryRequest;
 import com.weldstock.entity.WeldCategory;
+import com.weldstock.entity.WeldDepot;
+import com.weldstock.entity.WeldDepotInventory;
 import com.weldstock.entity.WeldProduct;
 import com.weldstock.exception.DuplicateResourceException;
 import com.weldstock.exception.ResourceNotFoundException;
 import com.weldstock.repository.WeldCategoryRepository;
+import com.weldstock.repository.WeldDepotInventoryRepository;
 import com.weldstock.repository.WeldProductRepository;
 import com.weldstock.security.AuthenticatedUser;
 import org.springframework.stereotype.Service;
@@ -23,28 +26,42 @@ public class CategoryService {
 
     private final WeldCategoryRepository categoryRepository;
     private final WeldProductRepository productRepository;
+    private final WeldDepotInventoryRepository depotInventoryRepository;
+    private final DepotService depotService;
     private final AuditLogService auditLogService;
 
     public CategoryService(WeldCategoryRepository categoryRepository,
                            WeldProductRepository productRepository,
+                           WeldDepotInventoryRepository depotInventoryRepository,
+                           DepotService depotService,
                            AuditLogService auditLogService) {
         this.categoryRepository = categoryRepository;
         this.productRepository = productRepository;
+        this.depotInventoryRepository = depotInventoryRepository;
+        this.depotService = depotService;
         this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
-    public List<CategoryResponse> listCategories(String query) {
+    public List<CategoryResponse> listCategories(String query, String depotId) {
         String filter = query != null && !query.trim().isEmpty() ? query.trim().toLowerCase(Locale.ROOT) : null;
+        WeldDepot depot = depotService.resolveDepotOrDefault(depotId);
+
         List<WeldCategory> categories = categoryRepository.findAllByOrderByDisplayOrderAscNameAsc();
         List<WeldProduct> activeProducts = productRepository.findByActiveTrueOrderByNameAsc();
 
+        Map<String, Integer> depotStockByProduct = new HashMap<>();
+        for (WeldDepotInventory inv : depotInventoryRepository.findByDepotId(depot.getDepotId())) {
+            depotStockByProduct.put(inv.getProductId(), inv.getStockQuantity());
+        }
+
         Map<String, CategoryStats> statsByCat = new HashMap<>();
         for (WeldProduct p : activeProducts) {
+            int qty = depotStockByProduct.getOrDefault(p.getProductId(), 0);
             CategoryStats stats = statsByCat.computeIfAbsent(p.getCategoryId(), k -> new CategoryStats());
             stats.productCount++;
-            stats.totalStock += p.getStockQuantity();
-            if (p.getStockQuantity() <= p.getMinStockAlert()) {
+            stats.totalStock += qty;
+            if (qty <= p.getMinStockAlert()) {
                 stats.lowStockCount++;
             }
         }

@@ -94,6 +94,7 @@ class WeldApiClient(
             runtime = payload.str("runtime") ?: "Java 21 LTS + Spring Boot 3.2.3",
             database = dbField,
             dbConnected = dbConnected,
+            depotsCount = payload.lng("depotsCount", 0L),
             categoriesCount = payload.lng("categoriesCount", 0L),
             productsCount = payload.lng("productsCount", 0L),
             transactionsCount = payload.lng("transactionsCount", 0L),
@@ -173,12 +174,49 @@ class WeldApiClient(
     }
 
     // =========================================================================
-    // Categories & Products APIs
+    // Depots APIs
     // =========================================================================
 
-    suspend fun fetchCategories(query: String? = null): Result<List<Category>> = withContext(Dispatchers.IO) {
+    suspend fun fetchDepots(): Result<List<Depot>> = withContext(Dispatchers.IO) {
         runCatching {
-            val qs = if (!query.isNullOrBlank()) "?q=${encodeQuery(query.trim())}" else ""
+            val raw = httpRequest(buildUrl("/api/v1/depots"), "GET")
+            val dataList = extractDataArray(raw)
+            dataList.mapNotNull { item ->
+                @Suppress("UNCHECKED_CAST")
+                (item as? Map<String, Any?>)?.let { parseDepot(it) }
+            }
+        }
+    }
+
+    suspend fun createDepot(
+        name: String,
+        code: String? = null,
+        location: String? = null
+    ): Result<Depot> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = linkedMapOf<String, Any?>(
+                "name" to name.trim()
+            )
+            code?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["code"] = it }
+            location?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["location"] = it }
+            val raw = httpRequest(buildUrl("/api/v1/depots"), "POST", WeldJson.encode(payload))
+            parseDepot(extractDataObject(raw))
+        }
+    }
+
+    // =========================================================================
+    // Categories & Products APIs (Depot-Scoped + Admin CRUD)
+    // =========================================================================
+
+    suspend fun fetchCategories(
+        query: String? = null,
+        depotId: String? = null
+    ): Result<List<Category>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val params = mutableListOf<String>()
+            if (!query.isNullOrBlank()) params.add("q=${encodeQuery(query.trim())}")
+            if (!depotId.isNullOrBlank()) params.add("depotId=${encodeQuery(depotId.trim())}")
+            val qs = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
             val raw = httpRequest(buildUrl("/api/v1/categories$qs"), "GET")
             val dataList = extractDataArray(raw)
             dataList.mapNotNull { item ->
@@ -213,13 +251,15 @@ class WeldApiClient(
     suspend fun fetchProducts(
         categoryId: String? = null,
         query: String? = null,
-        lowStockOnly: Boolean = false
+        lowStockOnly: Boolean = false,
+        depotId: String? = null
     ): Result<List<Product>> = withContext(Dispatchers.IO) {
         runCatching {
             val params = mutableListOf<String>()
             if (!categoryId.isNullOrBlank()) params.add("categoryId=${encodeQuery(categoryId)}")
             if (!query.isNullOrBlank()) params.add("q=${encodeQuery(query.trim())}")
             if (lowStockOnly) params.add("lowStockOnly=true")
+            if (!depotId.isNullOrBlank()) params.add("depotId=${encodeQuery(depotId.trim())}")
             val qs = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
             val raw = httpRequest(buildUrl("/api/v1/products$qs"), "GET")
             val dataList = extractDataArray(raw)
@@ -240,6 +280,7 @@ class WeldApiClient(
         unit: String = "Boxes",
         openingStock: Int = 0,
         minStockAlert: Int = 10,
+        depotId: String? = null,
         imageBytes: ByteArray? = null,
         imageContentType: String = "image/jpeg"
     ): Result<Product> = withContext(Dispatchers.IO) {
@@ -255,6 +296,7 @@ class WeldApiClient(
             } else if (!categoryId.isNullOrBlank()) {
                 payload["categoryId"] = categoryId
             }
+            depotId?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["depotId"] = it }
             brand?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["brand"] = it }
             sizeSpec?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["sizeSpec"] = it }
             sku?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["sku"] = it }
@@ -268,16 +310,76 @@ class WeldApiClient(
             val raw = httpRequest(buildUrl("/api/v1/products"), "POST", WeldJson.encode(payload))
             val created = parseProduct(extractDataObject(raw))
 
-            // Fallback to multipart endpoint if backend stores images via dedicated /image endpoint
             if (imageBytes != null && imageBytes.isNotEmpty() && !created.hasImage) {
                 try {
                     val uploaded = uploadProductImageMultipart(created.productId, imageBytes, imageContentType)
                     return@runCatching uploaded
                 } catch (_: Exception) {
-                    // Product creation itself succeeded; return created product even if image fallback fails
+                    // Product creation itself succeeded
                 }
             }
             created
+        }
+    }
+
+    suspend fun updateProduct(
+        productId: String,
+        categoryId: String?,
+        newCategoryName: String?,
+        name: String,
+        brand: String? = null,
+        sizeSpec: String? = null,
+        sku: String? = null,
+        unit: String = "Boxes",
+        depotId: String? = null,
+        stockQuantity: Int? = null,
+        minStockAlert: Int = 10,
+        imageBytes: ByteArray? = null,
+        imageContentType: String = "image/jpeg",
+        removeImage: Boolean = false
+    ): Result<Product> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = linkedMapOf<String, Any?>(
+                "name" to name.trim(),
+                "unit" to unit.trim().ifEmpty { "Boxes" },
+                "minStockAlert" to minStockAlert.coerceAtLeast(0),
+                "removeImage" to removeImage
+            )
+            if (!newCategoryName.isNullOrBlank()) {
+                payload["newCategoryName"] = newCategoryName.trim()
+            } else if (!categoryId.isNullOrBlank()) {
+                payload["categoryId"] = categoryId
+            }
+            depotId?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["depotId"] = it }
+            if (stockQuantity != null) {
+                payload["stockQuantity"] = stockQuantity.coerceAtLeast(0)
+            }
+            payload["brand"] = brand?.trim()?.takeIf { it.isNotEmpty() }
+            payload["sizeSpec"] = sizeSpec?.trim()?.takeIf { it.isNotEmpty() }
+            payload["sku"] = sku?.trim()?.takeIf { it.isNotEmpty() }
+
+            if (!removeImage && imageBytes != null && imageBytes.isNotEmpty()) {
+                payload["imageBase64"] = Base64.getEncoder().encodeToString(imageBytes)
+                payload["imageContentType"] = imageContentType
+            }
+
+            val raw = httpRequest(
+                buildUrl("/api/v1/products/${encodeQuery(productId)}"),
+                "PUT",
+                WeldJson.encode(payload)
+            )
+            parseProduct(extractDataObject(raw))
+        }
+    }
+
+    suspend fun deleteProduct(productId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = httpRequest(
+                buildUrl("/api/v1/products/${encodeQuery(productId)}"),
+                "DELETE"
+            )
+            val data = extractDataObject(raw)
+            data.bool("deleted", true)
         }
     }
 
@@ -366,7 +468,8 @@ class WeldApiClient(
         billNumber: String,
         challanNumber: String,
         comment: String?,
-        items: List<CartItem>
+        items: List<CartItem>,
+        depotId: String? = null
     ): Result<TransactionRecord> = withContext(Dispatchers.IO) {
         runCatching {
             val itemPayloads = items.map { item ->
@@ -380,6 +483,7 @@ class WeldApiClient(
                 "billNumber" to billNumber.trim(),
                 "challanNumber" to challanNumber.trim(),
                 "comment" to comment?.trim()?.takeIf { it.isNotEmpty() },
+                "depotId" to depotId?.trim()?.takeIf { it.isNotEmpty() },
                 "items" to itemPayloads
             )
             val raw = httpRequest(buildUrl("/api/v1/transactions"), "POST", WeldJson.encode(payload))
@@ -390,12 +494,14 @@ class WeldApiClient(
     suspend fun fetchTransactions(
         typeFilter: CartMode? = null,
         query: String? = null,
+        depotId: String? = null,
         limit: Int = 50
     ): Result<List<TransactionRecord>> = withContext(Dispatchers.IO) {
         runCatching {
             val params = mutableListOf("limit=$limit")
             if (typeFilter != null) params.add("type=${typeFilter.apiValue}")
             if (!query.isNullOrBlank()) params.add("q=${encodeQuery(query.trim())}")
+            if (!depotId.isNullOrBlank()) params.add("depotId=${encodeQuery(depotId.trim())}")
             val raw = httpRequest(buildUrl("/api/v1/transactions?${params.joinToString("&")}"), "GET")
             val dataList = extractDataArray(raw)
             dataList.mapNotNull { item ->
@@ -435,6 +541,20 @@ class WeldApiClient(
         )
     }
 
+    internal fun parseDepot(map: Map<String, Any?>): Depot {
+        return Depot(
+            depotId = map.str("depotId") ?: map.str("id") ?: "",
+            name = map.str("name") ?: "Main Depot",
+            code = map.str("code") ?: "",
+            location = map.str("location") ?: "",
+            defaultDepot = map.bool("defaultDepot", false),
+            displayOrder = map.intVal("displayOrder", 0),
+            productCount = map.intVal("productCount", 0),
+            totalStock = map.intVal("totalStock", 0),
+            lowStockCount = map.intVal("lowStockCount", 0)
+        )
+    }
+
     internal fun parseCategory(map: Map<String, Any?>): Category {
         return Category(
             categoryId = map.str("categoryId") ?: map.str("id") ?: "",
@@ -451,6 +571,7 @@ class WeldApiClient(
 
     internal fun parseProduct(map: Map<String, Any?>): Product {
         val stock = map.intVal("stockQuantity", map.intVal("currentStock", 0))
+        val globalStock = map.intVal("totalGlobalStock", stock)
         val minAlert = map.intVal("minStockAlert", map.intVal("lowStockThreshold", 10))
         return Product(
             productId = map.str("productId") ?: map.str("id") ?: "",
@@ -462,10 +583,13 @@ class WeldApiClient(
             sizeSpec = map.str("sizeSpec")?.takeIf { it.isNotBlank() },
             unit = map.str("unit")?.takeIf { it.isNotBlank() } ?: "Boxes",
             stockQuantity = stock,
+            totalGlobalStock = globalStock,
             minStockAlert = minAlert,
             lowStock = map.bool("lowStock", stock <= minAlert),
             hasImage = map.bool("hasImage", false),
             imageUrl = map.str("imageUrl"),
+            depotId = map.str("depotId")?.takeIf { it.isNotBlank() },
+            depotName = map.str("depotName")?.takeIf { it.isNotBlank() },
             updatedAtMs = parseTimestampMs(map["updatedAt"])
         )
     }
@@ -497,6 +621,8 @@ class WeldApiClient(
             billNumber = map.str("billNumber") ?: "",
             challanNumber = map.str("challanNumber") ?: "",
             comment = (map.str("comment") ?: map.str("commentText"))?.takeIf { it.isNotBlank() },
+            depotId = map.str("depotId")?.takeIf { it.isNotBlank() },
+            depotName = map.str("depotName")?.takeIf { it.isNotBlank() },
             totalItems = map.intVal("totalItems", lineItems.size),
             totalUnits = map.intVal("totalUnits", map.intVal("totalQuantity", lineItems.sumOf { it.quantity })),
             createdByUsername = map.str("createdByUsername") ?: "operator",
@@ -599,9 +725,7 @@ class WeldApiClient(
         val isSuccess = code in 200..299
         val stream = (if (isSuccess) conn.inputStream else conn.errorStream) ?: conn.inputStream
         val responseBody = if (stream != null) {
-            BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { reader ->
-                reader.readText()
-            }
+            BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use(BufferedReader::readText)
         } else {
             ""
         }

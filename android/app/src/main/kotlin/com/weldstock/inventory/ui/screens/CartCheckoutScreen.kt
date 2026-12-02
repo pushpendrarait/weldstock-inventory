@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 fun CartCheckoutScreen(
     cartState: CartState,
     repository: InventoryRepository,
+    activeDepotName: String? = null,
     onBrowseCategories: () -> Unit,
     onUpdateQuantity: (String, Int) -> Unit,
     onRemoveItem: (String) -> Unit,
@@ -136,6 +137,14 @@ fun CartCheckoutScreen(
                                 color = Slate600,
                                 fontSize = 12.sp
                             )
+                            if (!activeDepotName.isNullOrBlank()) {
+                                Text(
+                                    text = "Target Depot: $activeDepotName",
+                                    color = InstamartOrange,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                         TextButton(onClick = onClearCart) {
                             Text("Clear All", color = SellCrimson, fontSize = 12.sp, fontWeight = FontWeight.Bold)

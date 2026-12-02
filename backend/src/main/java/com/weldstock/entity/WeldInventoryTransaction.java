@@ -40,6 +40,12 @@ public class WeldInventoryTransaction {
     @Column(name = "created_at", nullable = false)
     private long createdAt;
 
+    @Column(name = "depot_id", length = 255)
+    private String depotId;
+
+    @Column(name = "depot_name", length = 255)
+    private String depotName;
+
     public WeldInventoryTransaction() {}
 
     public String getTxnId() { return txnId; }
@@ -71,4 +77,10 @@ public class WeldInventoryTransaction {
 
     public long getCreatedAt() { return createdAt; }
     public void setCreatedAt(long createdAt) { this.createdAt = createdAt; }
+
+    public String getDepotId() { return depotId; }
+    public void setDepotId(String depotId) { this.depotId = depotId; }
+
+    public String getDepotName() { return depotName; }
+    public void setDepotName(String depotName) { this.depotName = depotName; }
 }

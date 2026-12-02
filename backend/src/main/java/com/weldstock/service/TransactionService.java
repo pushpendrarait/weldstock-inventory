@@ -5,12 +5,15 @@ import com.weldstock.dto.TransactionItemRequest;
 import com.weldstock.dto.TransactionItemResponse;
 import com.weldstock.dto.TransactionResponse;
 import com.weldstock.entity.WeldCategory;
+import com.weldstock.entity.WeldDepot;
+import com.weldstock.entity.WeldDepotInventory;
 import com.weldstock.entity.WeldInventoryTransaction;
 import com.weldstock.entity.WeldInventoryTransactionItem;
 import com.weldstock.entity.WeldProduct;
 import com.weldstock.exception.InsufficientStockException;
 import com.weldstock.exception.ResourceNotFoundException;
 import com.weldstock.repository.WeldCategoryRepository;
+import com.weldstock.repository.WeldDepotInventoryRepository;
 import com.weldstock.repository.WeldInventoryTransactionItemRepository;
 import com.weldstock.repository.WeldInventoryTransactionRepository;
 import com.weldstock.repository.WeldProductRepository;
@@ -34,26 +37,32 @@ public class TransactionService {
 
     private final WeldProductRepository productRepository;
     private final WeldCategoryRepository categoryRepository;
+    private final WeldDepotInventoryRepository depotInventoryRepository;
+    private final DepotService depotService;
     private final WeldInventoryTransactionRepository transactionRepository;
     private final WeldInventoryTransactionItemRepository transactionItemRepository;
     private final AuditLogService auditLogService;
 
     public TransactionService(WeldProductRepository productRepository,
                               WeldCategoryRepository categoryRepository,
+                              WeldDepotInventoryRepository depotInventoryRepository,
+                              DepotService depotService,
                               WeldInventoryTransactionRepository transactionRepository,
                               WeldInventoryTransactionItemRepository transactionItemRepository,
                               AuditLogService auditLogService) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
+        this.depotInventoryRepository = depotInventoryRepository;
+        this.depotService = depotService;
         this.transactionRepository = transactionRepository;
         this.transactionItemRepository = transactionItemRepository;
         this.auditLogService = auditLogService;
     }
 
     /**
-     * Executes an atomic single-mode (+ ADD or - SELL) batch inventory transaction.
-     * Sorts product IDs ascending before acquiring PESSIMISTIC_WRITE row locks (SELECT ... FOR UPDATE)
-     * to prevent multi-row circular deadlocks, and rolls back completely if any SELL line lacks stock.
+     * Executes an atomic single-mode (+ ADD or - SELL) batch inventory transaction
+     * scoped to a specific Depot. Sorts product IDs ascending before acquiring row locks
+     * (SELECT ... FOR UPDATE) to prevent circular deadlocks.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TransactionResponse commitTransaction(CreateTransactionRequest req, AuthenticatedUser actor) {
@@ -61,12 +70,12 @@ public class TransactionService {
         String billNumber = requireTrimmed(req.getBillNumber(), "billNumber", 128);
         String challanNumber = requireTrimmed(req.getChallanNumber(), "challanNumber", 128);
         String commentText = hasText(req.getComment()) ? req.getComment().trim() : null;
+        WeldDepot depot = depotService.resolveDepotOrDefault(req.getDepotId());
 
         if (req.getItems() == null || req.getItems().isEmpty()) {
             throw new IllegalArgumentException("Transaction must contain at least one item");
         }
 
-        // Normalize/aggregate duplicate productIds and sort ascending by productId for deadlock prevention
         TreeMap<String, Integer> aggregatedByProductId = new TreeMap<>();
         for (TransactionItemRequest itemReq : req.getItems()) {
             if (itemReq == null || !hasText(itemReq.getProductId())) {
@@ -102,18 +111,25 @@ public class TransactionService {
                 throw new ResourceNotFoundException("Product is archived/inactive: " + productId);
             }
 
-            int stockBefore = product.getStockQuantity();
+            WeldDepotInventory depotInv = depotService.getOrCreateInventoryForUpdate(depot.getDepotId(), product, now);
+            int stockBefore = depotInv.getStockQuantity();
             int stockAfter;
             if ("SELL".equals(txnType)) {
                 if (stockBefore < qty) {
-                    throw new InsufficientStockException(product.getProductId(), product.getName(), qty, stockBefore);
+                    throw new InsufficientStockException(
+                            product.getProductId(), product.getName(), qty, stockBefore, depot.getName());
                 }
                 stockAfter = stockBefore - qty;
             } else {
                 stockAfter = Math.addExact(stockBefore, qty);
             }
 
-            product.setStockQuantity(stockAfter);
+            depotInv.setStockQuantity(stockAfter);
+            depotInv.setUpdatedAt(now);
+            depotInventoryRepository.saveAndFlush(depotInv);
+
+            Integer globalSum = depotInventoryRepository.sumStockByProductId(product.getProductId());
+            product.setStockQuantity(globalSum != null ? globalSum : stockAfter);
             product.setUpdatedAt(now);
             productRepository.save(product);
 
@@ -139,6 +155,8 @@ public class TransactionService {
         header.setBillNumber(billNumber);
         header.setChallanNumber(challanNumber);
         header.setCommentText(commentText);
+        header.setDepotId(depot.getDepotId());
+        header.setDepotName(depot.getName());
         header.setTotalItems(lineItems.size());
         header.setTotalUnits(totalUnits);
         header.setCreatedByUid(actorUid);
@@ -156,6 +174,8 @@ public class TransactionService {
                 txnId,
                 Map.of(
                         "txnType", txnType,
+                        "depotId", depot.getDepotId(),
+                        "depotName", depot.getName(),
                         "billNumber", billNumber,
                         "challanNumber", challanNumber,
                         "totalItems", lineItems.size(),
@@ -167,26 +187,16 @@ public class TransactionService {
     }
 
     @Transactional(readOnly = true)
-    public List<TransactionResponse> listTransactions(String type, String q, Integer limit) {
-        String normalizedType = null;
-        if (hasText(type)) {
-            normalizedType = normalizeTxnType(type);
-        }
+    public List<TransactionResponse> listTransactions(String type, String q, String depotId, Integer limit) {
+        String normalizedType = hasText(type) ? normalizeTxnType(type) : null;
+        String cleanDepotId = hasText(depotId) ? depotId.trim() : null;
+        String pattern = hasText(q) ? "%" + q.trim().toLowerCase(Locale.ROOT) + "%" : null;
 
         int resolvedLimit = limit != null ? Math.min(200, Math.max(1, limit)) : 50;
         Pageable pageable = PageRequest.of(0, resolvedLimit);
 
-        List<WeldInventoryTransaction> headers;
-        if (hasText(q)) {
-            String pattern = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
-            headers = normalizedType == null
-                    ? transactionRepository.searchByQuery(pattern, pageable)
-                    : transactionRepository.searchByTypeAndQuery(normalizedType, pattern, pageable);
-        } else {
-            headers = normalizedType == null
-                    ? transactionRepository.findByOrderByCreatedAtDescTxnIdDesc(pageable)
-                    : transactionRepository.findByTxnTypeOrderByCreatedAtDescTxnIdDesc(normalizedType, pageable);
-        }
+        List<WeldInventoryTransaction> headers =
+                transactionRepository.findFiltered(normalizedType, cleanDepotId, pattern, pageable);
 
         if (headers.isEmpty()) {
             return List.of();
@@ -224,6 +234,8 @@ public class TransactionService {
                 header.getBillNumber(),
                 header.getChallanNumber(),
                 header.getCommentText(),
+                header.getDepotId(),
+                header.getDepotName(),
                 header.getTotalItems(),
                 header.getTotalUnits(),
                 header.getCreatedByUid(),

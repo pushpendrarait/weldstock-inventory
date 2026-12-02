@@ -43,7 +43,10 @@ fun HomeScreen(
     onSellProductTap: (Product) -> Unit,
     onIncrementCart: (Product) -> Unit,
     onDecrementCart: (Product) -> Unit,
-    onQuantityBadgeClick: (Product) -> Unit
+    onQuantityBadgeClick: (Product) -> Unit,
+    isAdmin: Boolean = false,
+    onEditProduct: (Product) -> Unit = {},
+    onDeleteProduct: (Product) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -284,7 +287,10 @@ fun HomeScreen(
                         onSellTap = { onSellProductTap(prod) },
                         onIncrementCart = { onIncrementCart(prod) },
                         onDecrementCart = { onDecrementCart(prod) },
-                        onQuantityBadgeClick = { onQuantityBadgeClick(prod) }
+                        onQuantityBadgeClick = { onQuantityBadgeClick(prod) },
+                        isAdmin = isAdmin,
+                        onEditClick = { onEditProduct(prod) },
+                        onDeleteClick = { onDeleteProduct(prod) }
                     )
                 }
             }

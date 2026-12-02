@@ -43,8 +43,9 @@ public class TransactionController {
     public ResponseEntity<ApiResponse<List<TransactionResponse>>> listTransactions(
             @RequestParam(value = "type", required = false) String type,
             @RequestParam(value = "q", required = false) String q,
+            @RequestParam(value = "depotId", required = false) String depotId,
             @RequestParam(value = "limit", required = false, defaultValue = "50") Integer limit) {
-        List<TransactionResponse> history = transactionService.listTransactions(type, q, limit);
+        List<TransactionResponse> history = transactionService.listTransactions(type, q, depotId, limit);
         return ResponseEntity.ok(ApiResponse.ok("Transactions retrieved successfully", history));
     }
 }

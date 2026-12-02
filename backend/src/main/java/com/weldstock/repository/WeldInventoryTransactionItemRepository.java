@@ -8,4 +8,5 @@ import java.util.List;
 
 public interface WeldInventoryTransactionItemRepository extends JpaRepository<WeldInventoryTransactionItem, String> {
     List<WeldInventoryTransactionItem> findByTxnIdInOrderByCreatedAtAscItemIdAsc(Collection<String> txnIds);
+    boolean existsByProductId(String productId);
 }

@@ -2,16 +2,21 @@ package com.weldstock.service;
 
 import com.weldstock.dto.CreateProductRequest;
 import com.weldstock.dto.ProductResponse;
+import com.weldstock.dto.UpdateProductRequest;
 import com.weldstock.entity.WeldCategory;
-import com.weldstock.entity.WeldInventoryTransaction;
-import com.weldstock.entity.WeldInventoryTransactionItem;
+import com.weldstock.entity.WeldDepot;
+import com.weldstock.entity.WeldDepotInventory;
 import com.weldstock.entity.WeldProduct;
 import com.weldstock.exception.DuplicateResourceException;
 import com.weldstock.exception.ResourceNotFoundException;
 import com.weldstock.repository.WeldCategoryRepository;
+import com.weldstock.repository.WeldDepotInventoryRepository;
+import com.weldstock.repository.WeldDepotRepository;
 import com.weldstock.repository.WeldInventoryTransactionItemRepository;
 import com.weldstock.repository.WeldInventoryTransactionRepository;
 import com.weldstock.repository.WeldProductRepository;
+import com.weldstock.entity.WeldInventoryTransaction;
+import com.weldstock.entity.WeldInventoryTransactionItem;
 import com.weldstock.security.AuthenticatedUser;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +33,10 @@ public class ProductService {
 
     private final WeldProductRepository productRepository;
     private final WeldCategoryRepository categoryRepository;
+    private final WeldDepotRepository depotRepository;
+    private final WeldDepotInventoryRepository depotInventoryRepository;
     private final CategoryService categoryService;
+    private final DepotService depotService;
     private final ProductImageService productImageService;
     private final WeldInventoryTransactionRepository transactionRepository;
     private final WeldInventoryTransactionItemRepository transactionItemRepository;
@@ -36,14 +44,20 @@ public class ProductService {
 
     public ProductService(WeldProductRepository productRepository,
                           WeldCategoryRepository categoryRepository,
+                          WeldDepotRepository depotRepository,
+                          WeldDepotInventoryRepository depotInventoryRepository,
                           CategoryService categoryService,
+                          DepotService depotService,
                           ProductImageService productImageService,
                           WeldInventoryTransactionRepository transactionRepository,
                           WeldInventoryTransactionItemRepository transactionItemRepository,
                           AuditLogService auditLogService) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
+        this.depotRepository = depotRepository;
+        this.depotInventoryRepository = depotInventoryRepository;
         this.categoryService = categoryService;
+        this.depotService = depotService;
         this.productImageService = productImageService;
         this.transactionRepository = transactionRepository;
         this.transactionItemRepository = transactionItemRepository;
@@ -51,19 +65,28 @@ public class ProductService {
     }
 
     @Transactional(readOnly = true)
-    public List<ProductResponse> listProducts(String categoryId, String query, Boolean lowStockOnly) {
+    public List<ProductResponse> listProducts(String categoryId, String query, Boolean lowStockOnly, String depotId) {
         String catFilter = hasText(categoryId) ? categoryId.trim() : null;
         String qFilter = hasText(query) ? query.trim().toLowerCase(Locale.ROOT) : null;
         boolean lowOnly = Boolean.TRUE.equals(lowStockOnly);
+        WeldDepot depot = depotService.resolveDepotOrDefault(depotId);
 
         Map<String, WeldCategory> categoryMap = new HashMap<>();
         for (WeldCategory c : categoryRepository.findAll()) {
             categoryMap.put(c.getCategoryId(), c);
         }
 
+        Map<String, Integer> depotStockMap = new HashMap<>();
+        for (WeldDepotInventory inv : depotInventoryRepository.findByDepotId(depot.getDepotId())) {
+            depotStockMap.put(inv.getProductId(), inv.getStockQuantity());
+        }
+
         return productRepository.findByActiveTrueOrderByNameAsc().stream()
                 .filter(p -> catFilter == null || catFilter.equals(p.getCategoryId()))
-                .filter(p -> !lowOnly || p.getStockQuantity() <= p.getMinStockAlert())
+                .filter(p -> {
+                    int depotQty = depotStockMap.getOrDefault(p.getProductId(), 0);
+                    return !lowOnly || depotQty <= p.getMinStockAlert();
+                })
                 .filter(p -> {
                     if (qFilter == null) return true;
                     WeldCategory cat = categoryMap.get(p.getCategoryId());
@@ -83,19 +106,31 @@ public class ProductService {
                         .thenComparing(p -> p.getSizeSpec() != null ? p.getSizeSpec() : "", String.CASE_INSENSITIVE_ORDER))
                 .map(p -> {
                     WeldCategory c = categoryMap.get(p.getCategoryId());
-                    return toResponse(p, c != null ? c.getName() : null);
+                    int depotQty = depotStockMap.getOrDefault(p.getProductId(), 0);
+                    return toResponse(
+                            p,
+                            c != null ? c.getName() : null,
+                            depot.getDepotId(),
+                            depot.getName(),
+                            depotQty,
+                            p.getStockQuantity()
+                    );
                 })
                 .toList();
     }
 
     @Transactional(readOnly = true)
-    public ProductResponse getProduct(String productId) {
+    public ProductResponse getProduct(String productId, String depotId) {
         WeldProduct product = productRepository.findByProductIdAndActiveTrue(productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
+        WeldDepot depot = depotService.resolveDepotOrDefault(depotId);
+        int depotQty = depotInventoryRepository.findByDepotIdAndProductId(depot.getDepotId(), product.getProductId())
+                .map(WeldDepotInventory::getStockQuantity)
+                .orElse(0);
         String categoryName = categoryRepository.findById(product.getCategoryId())
                 .map(WeldCategory::getName)
                 .orElse(null);
-        return toResponse(product, categoryName);
+        return toResponse(product, categoryName, depot.getDepotId(), depot.getName(), depotQty, product.getStockQuantity());
     }
 
     @Transactional
@@ -105,12 +140,12 @@ public class ProductService {
             throw new DuplicateResourceException("DUPLICATE_SKU", "Product SKU '" + sku + "' already exists");
         }
 
-        // Validate optional Base64 image upfront before saving product or category
         ProductImageService.ValidatedImage validatedImage = null;
         if (hasText(req.getImageBase64())) {
             validatedImage = productImageService.decodeAndValidateBase64(req.getImageBase64(), req.getImageContentType());
         }
 
+        WeldDepot targetDepot = depotService.resolveDepotOrDefault(req.getDepotId());
         WeldCategory category = categoryService.resolveOrCreateCategory(
                 req.getCategoryId(), req.getNewCategoryName(), actor);
 
@@ -121,12 +156,8 @@ public class ProductService {
 
         String slug = req.getName().trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_")
                 .replaceAll("^_+|_+$", "");
-        if (slug.isEmpty()) {
-            slug = "item";
-        }
-        if (slug.length() > 28) {
-            slug = slug.substring(0, 28);
-        }
+        if (slug.isEmpty()) slug = "item";
+        if (slug.length() > 28) slug = slug.substring(0, 28);
         String productId = "prod_" + slug + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
 
         WeldProduct product = new WeldProduct();
@@ -147,6 +178,18 @@ public class ProductService {
 
         WeldProduct saved = productRepository.saveAndFlush(product);
 
+        // Initialize independent per-depot inventory rows (openingStock in targetDepot, 0 in all others)
+        for (WeldDepot d : depotRepository.findByActiveTrueOrderByDisplayOrderAscNameAsc()) {
+            WeldDepotInventory inv = new WeldDepotInventory();
+            inv.setInventoryId("dinv_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
+            inv.setDepotId(d.getDepotId());
+            inv.setProductId(saved.getProductId());
+            inv.setStockQuantity(d.getDepotId().equals(targetDepot.getDepotId()) ? openingStock : 0);
+            inv.setMinStockAlert(minStockAlert);
+            inv.setUpdatedAt(now);
+            depotInventoryRepository.save(inv);
+        }
+
         if (validatedImage != null) {
             productImageService.upsertImageBytes(saved.getProductId(), validatedImage.contentType(), validatedImage.bytes(), now);
             auditLogService.record(
@@ -160,7 +203,7 @@ public class ProductService {
         }
 
         if (openingStock > 0) {
-            recordOpeningStockTransaction(saved, category.getName(), openingStock, actor, now);
+            recordOpeningStockTransaction(saved, category.getName(), targetDepot, openingStock, actor, now);
         }
 
         auditLogService.record(
@@ -172,16 +215,137 @@ public class ProductService {
                 Map.of(
                         "name", saved.getName(),
                         "categoryId", category.getCategoryId(),
+                        "depotId", targetDepot.getDepotId(),
                         "openingStock", openingStock,
                         "hasImage", saved.isHasImage()
                 )
         );
 
-        return toResponse(saved, category.getName());
+        return toResponse(saved, category.getName(), targetDepot.getDepotId(), targetDepot.getName(),
+                openingStock, saved.getStockQuantity());
+    }
+
+    @Transactional
+    public ProductResponse updateProduct(String productId, UpdateProductRequest req, AuthenticatedUser actor) {
+        WeldProduct product = productRepository.findByProductIdAndActiveTrue(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
+
+        String sku = trimToNull(req.getSku());
+        if (sku != null && productRepository.existsBySkuIgnoreCaseAndActiveTrueAndProductIdNot(sku, productId)) {
+            throw new DuplicateResourceException("DUPLICATE_SKU", "Product SKU '" + sku + "' already exists");
+        }
+
+        ProductImageService.ValidatedImage validatedImage = null;
+        if (!req.isRemoveImage() && hasText(req.getImageBase64())) {
+            validatedImage = productImageService.decodeAndValidateBase64(req.getImageBase64(), req.getImageContentType());
+        }
+
+        WeldDepot targetDepot = depotService.resolveDepotOrDefault(req.getDepotId());
+        WeldCategory category;
+        if (hasText(req.getCategoryId()) || hasText(req.getNewCategoryName())) {
+            category = categoryService.resolveOrCreateCategory(req.getCategoryId(), req.getNewCategoryName(), actor);
+        } else {
+            category = categoryRepository.findById(product.getCategoryId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Category not found: " + product.getCategoryId()));
+        }
+
+        long now = System.currentTimeMillis();
+        product.setCategoryId(category.getCategoryId());
+        product.setName(req.getName().trim());
+        product.setSku(sku);
+        product.setBrand(trimToNull(req.getBrand()));
+        product.setSizeSpec(trimToNull(req.getSizeSpec()));
+        if (hasText(req.getUnit())) {
+            product.setUnit(req.getUnit().trim());
+        }
+        if (req.getMinStockAlert() != null) {
+            product.setMinStockAlert(req.getMinStockAlert());
+        }
+
+        if (req.isRemoveImage()) {
+            productImageService.deleteImageBytes(product.getProductId());
+            product.setHasImage(false);
+        } else if (validatedImage != null) {
+            productImageService.upsertImageBytes(product.getProductId(), validatedImage.contentType(), validatedImage.bytes(), now);
+            product.setHasImage(true);
+        }
+
+        WeldDepotInventory depotInv = depotService.getOrCreateInventoryForUpdate(targetDepot.getDepotId(), product, now);
+        int depotQty = depotInv.getStockQuantity();
+        if (req.getStockQuantity() != null) {
+            depotQty = req.getStockQuantity();
+            depotInv.setStockQuantity(depotQty);
+        }
+        depotInv.setMinStockAlert(product.getMinStockAlert());
+        depotInv.setUpdatedAt(now);
+        depotInventoryRepository.saveAndFlush(depotInv);
+
+        Integer globalSum = depotInventoryRepository.sumStockByProductId(product.getProductId());
+        product.setStockQuantity(globalSum != null ? globalSum : depotQty);
+        product.setUpdatedAt(now);
+
+        WeldProduct saved = productRepository.saveAndFlush(product);
+
+        auditLogService.record(
+                "PRODUCT_UPDATED",
+                actor != null ? actor.uid() : null,
+                actor != null ? actor.username() : null,
+                "PRODUCT",
+                saved.getProductId(),
+                Map.of(
+                        "name", saved.getName(),
+                        "categoryId", category.getCategoryId(),
+                        "depotId", targetDepot.getDepotId(),
+                        "depotStock", depotQty,
+                        "totalGlobalStock", saved.getStockQuantity()
+                )
+        );
+
+        return toResponse(saved, category.getName(), targetDepot.getDepotId(), targetDepot.getName(),
+                depotQty, saved.getStockQuantity());
+    }
+
+    @Transactional
+    public Map<String, Object> deleteProduct(String productId, AuthenticatedUser actor) {
+        WeldProduct product = productRepository.findByProductIdAndActiveTrue(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
+
+        long now = System.currentTimeMillis();
+        boolean hasLedgerHistory = transactionItemRepository.existsByProductId(productId);
+        productImageService.deleteImageBytes(productId);
+        depotInventoryRepository.deleteByProductId(productId);
+
+        if (hasLedgerHistory) {
+            product.setActive(false);
+            product.setHasImage(false);
+            product.setStockQuantity(0);
+            product.setSku(null);
+            product.setUpdatedAt(now);
+            productRepository.saveAndFlush(product);
+        } else {
+            productRepository.delete(product);
+            productRepository.flush();
+        }
+
+        auditLogService.record(
+                hasLedgerHistory ? "PRODUCT_ARCHIVED" : "PRODUCT_DELETED",
+                actor != null ? actor.uid() : null,
+                actor != null ? actor.username() : null,
+                "PRODUCT",
+                productId,
+                Map.of("name", product.getName(), "archived", hasLedgerHistory)
+        );
+
+        return Map.of(
+                "productId", productId,
+                "deleted", true,
+                "archived", hasLedgerHistory
+        );
     }
 
     private void recordOpeningStockTransaction(WeldProduct product,
                                                String categoryName,
+                                               WeldDepot depot,
                                                int openingStock,
                                                AuthenticatedUser actor,
                                                long now) {
@@ -195,6 +359,8 @@ public class ProductService {
         txn.setBillNumber("OPENING-STOCK");
         txn.setChallanNumber("INIT");
         txn.setCommentText("Opening stock on product creation");
+        txn.setDepotId(depot.getDepotId());
+        txn.setDepotName(depot.getName());
         txn.setTotalItems(1);
         txn.setTotalUnits(openingStock);
         txn.setCreatedByUid(actorUid);
@@ -221,11 +387,20 @@ public class ProductService {
                 actorUsername,
                 "INVENTORY_TRANSACTION",
                 txnId,
-                Map.of("billNumber", "OPENING-STOCK", "challanNumber", "INIT", "totalUnits", openingStock)
+                Map.of("billNumber", "OPENING-STOCK", "challanNumber", "INIT", "depotId", depot.getDepotId(), "totalUnits", openingStock)
         );
     }
 
     public static ProductResponse toResponse(WeldProduct p, String categoryName) {
+        return toResponse(p, categoryName, null, null, p.getStockQuantity(), p.getStockQuantity());
+    }
+
+    public static ProductResponse toResponse(WeldProduct p,
+                                             String categoryName,
+                                             String depotId,
+                                             String depotName,
+                                             int depotStock,
+                                             int totalGlobalStock) {
         String imageUrl = p.isHasImage() ? "/api/v1/products/" + p.getProductId() + "/image" : null;
         return new ProductResponse(
                 p.getProductId(),
@@ -236,12 +411,15 @@ public class ProductService {
                 p.getBrand(),
                 p.getSizeSpec(),
                 p.getUnit(),
-                p.getStockQuantity(),
+                depotStock,
+                totalGlobalStock,
                 p.getMinStockAlert(),
-                p.getStockQuantity() <= p.getMinStockAlert(),
+                depotStock <= p.getMinStockAlert(),
                 p.isHasImage(),
                 imageUrl,
                 p.isActive(),
+                depotId,
+                depotName,
                 p.getCreatedAt(),
                 p.getUpdatedAt()
         );

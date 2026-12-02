@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -16,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weldstock.inventory.model.CartMode
+import com.weldstock.inventory.model.Depot
 import com.weldstock.inventory.model.TransactionRecord
 import com.weldstock.inventory.ui.components.WeldIconSearch
 import com.weldstock.inventory.ui.theme.*
@@ -29,22 +31,27 @@ fun LedgerScreen(
     transactions: List<TransactionRecord>,
     isLoading: Boolean,
     hasCartItems: Boolean,
-    onRefresh: (CartMode?, String?) -> Unit
+    depots: List<Depot> = emptyList(),
+    selectedDepotFilterId: String? = null,
+    onSelectDepotFilter: (String?) -> Unit = {},
+    onRefresh: (CartMode?, String?, String?) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf<CartMode?>(null) }
 
-    val filtered = remember(transactions, typeFilter, searchQuery) {
+    val filtered = remember(transactions, typeFilter, selectedDepotFilterId, searchQuery) {
         val q = searchQuery.trim()
         transactions.filter { txn ->
             val matchesType = typeFilter == null || txn.txnType == typeFilter
+            val matchesDepot = selectedDepotFilterId == null || txn.depotId == selectedDepotFilterId
             val matchesQuery = q.isEmpty() ||
                 txn.billNumber.contains(q, ignoreCase = true) ||
                 txn.challanNumber.contains(q, ignoreCase = true) ||
                 txn.txnCode.contains(q, ignoreCase = true) ||
+                (txn.depotName?.contains(q, ignoreCase = true) == true) ||
                 (txn.comment?.contains(q, ignoreCase = true) == true) ||
                 txn.items.any { it.productName.contains(q, ignoreCase = true) }
-            matchesType && matchesQuery
+            matchesType && matchesDepot && matchesQuery
         }
     }
 
@@ -86,7 +93,7 @@ fun LedgerScreen(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onRefresh(typeFilter, searchQuery) }
+                        .clickable { onRefresh(typeFilter, searchQuery, selectedDepotFilterId) }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
@@ -111,10 +118,29 @@ fun LedgerScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LedgerFilterChip("All", typeFilter == null) { typeFilter = null }
-                LedgerFilterChip("+ Added", typeFilter == CartMode.ADD) { typeFilter = CartMode.ADD }
-                LedgerFilterChip("- Sold", typeFilter == CartMode.SELL) { typeFilter = CartMode.SELL }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LedgerFilterChip("All", typeFilter == null) { typeFilter = null }
+                    LedgerFilterChip("+ Added", typeFilter == CartMode.ADD) { typeFilter = CartMode.ADD }
+                    LedgerFilterChip("- Sold", typeFilter == CartMode.SELL) { typeFilter = CartMode.SELL }
+                }
+                if (depots.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            LedgerFilterChip("All Depots", selectedDepotFilterId == null) {
+                                onSelectDepotFilter(null)
+                            }
+                        }
+                        items(depots, key = { it.depotId }) { depot ->
+                            LedgerFilterChip(
+                                label = depot.name,
+                                selected = selectedDepotFilterId == depot.depotId
+                            ) {
+                                onSelectDepotFilter(depot.depotId)
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -225,6 +251,14 @@ private fun LedgerTransactionCard(txn: TransactionRecord) {
                         color = Slate400,
                         fontSize = 11.sp
                     )
+                    if (!txn.depotName.isNullOrBlank()) {
+                        Text(
+                            text = "Depot: ${txn.depotName}",
+                            color = InstamartOrange,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 Box(

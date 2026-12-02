@@ -43,34 +43,51 @@ fun AddProductSheet(
     categories: List<Category>,
     preselectedCategoryId: String?,
     repository: InventoryRepository,
+    productToEdit: Product? = null,
+    activeDepotName: String? = null,
     onDismiss: () -> Unit,
-    onProductCreated: (Product) -> Unit
+    onProductCreated: (Product) -> Unit = {},
+    onProductUpdated: (Product) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isEditMode = productToEdit != null
 
-    var createNewCategory by remember { mutableStateOf(categories.isEmpty()) }
-    var selectedCategoryId by remember(categories, preselectedCategoryId) {
+    var createNewCategory by remember(productToEdit?.productId) { mutableStateOf(categories.isEmpty()) }
+    var selectedCategoryId by remember(categories, preselectedCategoryId, productToEdit?.productId) {
         mutableStateOf(
-            preselectedCategoryId?.takeIf { id -> categories.any { it.categoryId == id } }
+            productToEdit?.categoryId
+                ?: preselectedCategoryId?.takeIf { id -> categories.any { it.categoryId == id } }
                 ?: categories.firstOrNull()?.categoryId
         )
     }
-    var newCategoryName by remember { mutableStateOf("") }
+    var newCategoryName by remember(productToEdit?.productId) { mutableStateOf("") }
 
-    var productName by remember { mutableStateOf("") }
-    var brand by remember { mutableStateOf("") }
-    var sizeSpec by remember { mutableStateOf("") }
-    var sku by remember { mutableStateOf("") }
-    var unit by remember { mutableStateOf("Boxes") }
-    var openingStockText by remember { mutableStateOf("0") }
-    var minAlertText by remember { mutableStateOf("10") }
+    var productName by remember(productToEdit?.productId) { mutableStateOf(productToEdit?.name ?: "") }
+    var brand by remember(productToEdit?.productId) { mutableStateOf(productToEdit?.brand ?: "") }
+    var sizeSpec by remember(productToEdit?.productId) { mutableStateOf(productToEdit?.sizeSpec ?: "") }
+    var sku by remember(productToEdit?.productId) { mutableStateOf(productToEdit?.sku ?: "") }
+    var unit by remember(productToEdit?.productId) { mutableStateOf(productToEdit?.unit ?: "Boxes") }
+    var openingStockText by remember(productToEdit?.productId) {
+        mutableStateOf((productToEdit?.stockQuantity ?: 0).toString())
+    }
+    var minAlertText by remember(productToEdit?.productId) {
+        mutableStateOf((productToEdit?.minStockAlert ?: 10).toString())
+    }
 
-    var compressedImage by remember { mutableStateOf<CompressedImageResult?>(null) }
-    var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var compressedImage by remember(productToEdit?.productId) { mutableStateOf<CompressedImageResult?>(null) }
+    var previewBitmap by remember(productToEdit?.productId) { mutableStateOf<ImageBitmap?>(null) }
+    var removeExistingImage by remember(productToEdit?.productId) { mutableStateOf(false) }
     var isCompressing by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(productToEdit?.productId, productToEdit?.hasImage) {
+        val editing = productToEdit
+        if (editing != null && editing.hasImage && !removeExistingImage && compressedImage == null) {
+            previewBitmap = repository.imageCache.getOrFetch(editing.productId, editing.updatedAtMs)
+        }
+    }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -84,6 +101,7 @@ fun AddProductSheet(
                 if (res.isSuccess) {
                     val img = res.getOrThrow()
                     compressedImage = img
+                    removeExistingImage = false
                     previewBitmap = BitmapFactory.decodeByteArray(img.bytes, 0, img.bytes.size)?.asImageBitmap()
                 } else {
                     formError = res.exceptionOrNull()?.message ?: "Could not process selected photo"
@@ -118,13 +136,17 @@ fun AddProductSheet(
                 ) {
                     Column {
                         Text(
-                            text = "Add New Product",
+                            text = if (isEditMode) "Edit Product" else "Add New Product",
                             color = Slate900,
                             fontSize = 19.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Select existing or create a new category",
+                            text = if (isEditMode) {
+                                "Update SKU details or stock in ${activeDepotName ?: productToEdit?.depotName ?: "depot"}"
+                            } else {
+                                "Select existing or create a new category"
+                            },
                             color = Slate600,
                             fontSize = 12.sp
                         )
@@ -296,7 +318,15 @@ fun AddProductSheet(
                     OutlinedTextField(
                         value = openingStockText,
                         onValueChange = { openingStockText = it.filter(Char::isDigit).take(5) },
-                        label = { Text("Opening Stock") },
+                        label = {
+                            Text(
+                                if (isEditMode) {
+                                    "Depot Stock (${activeDepotName ?: productToEdit?.depotName ?: "Depot"})"
+                                } else {
+                                    "Opening Stock (${activeDepotName ?: "Depot"})"
+                                }
+                            )
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
@@ -319,7 +349,7 @@ fun AddProductSheet(
                     fontWeight = FontWeight.Bold
                 )
 
-                if (previewBitmap != null && compressedImage != null) {
+                if (previewBitmap != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -340,13 +370,17 @@ fun AddProductSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Compressed JPEG Ready",
+                                text = if (compressedImage != null) "Compressed JPEG Ready" else "Existing Product Photo",
                                 color = BrandEmeraldDark,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${compressedImage!!.width}x${compressedImage!!.height}px • ${compressedImage!!.sizeKb} KB",
+                                text = if (compressedImage != null) {
+                                    "${compressedImage!!.width}x${compressedImage!!.height}px • ${compressedImage!!.sizeKb} KB"
+                                } else {
+                                    "Tap Remove to clear or replace image"
+                                },
                                 color = Slate600,
                                 fontSize = 11.sp
                             )
@@ -355,6 +389,7 @@ fun AddProductSheet(
                             onClick = {
                                 compressedImage = null
                                 previewBitmap = null
+                                removeExistingImage = true
                             }
                         ) {
                             Text("Remove", color = SellCrimson, fontWeight = FontWeight.Bold)
@@ -426,23 +461,46 @@ fun AddProductSheet(
                             isSaving = true
                             formError = null
                             scope.launch {
-                                val res = repository.createProduct(
-                                    categoryId = if (createNewCategory) null else selectedCategoryId,
-                                    newCategoryName = if (createNewCategory) newCategoryName else null,
-                                    name = productName,
-                                    brand = brand,
-                                    sizeSpec = sizeSpec,
-                                    sku = sku,
-                                    unit = unit,
-                                    openingStock = openingStockText.toIntOrNull() ?: 0,
-                                    minStockAlert = minAlertText.toIntOrNull() ?: 10,
-                                    imageBytes = compressedImage?.bytes
-                                )
-                                isSaving = false
-                                if (res.isSuccess) {
-                                    onProductCreated(res.getOrThrow())
+                                if (isEditMode && productToEdit != null) {
+                                    val res = repository.updateProduct(
+                                        productId = productToEdit.productId,
+                                        categoryId = if (createNewCategory) null else selectedCategoryId,
+                                        newCategoryName = if (createNewCategory) newCategoryName else null,
+                                        name = productName,
+                                        brand = brand,
+                                        sizeSpec = sizeSpec,
+                                        sku = sku,
+                                        unit = unit,
+                                        stockQuantity = openingStockText.toIntOrNull() ?: 0,
+                                        minStockAlert = minAlertText.toIntOrNull() ?: 10,
+                                        imageBytes = compressedImage?.bytes,
+                                        removeImage = removeExistingImage && compressedImage == null
+                                    )
+                                    isSaving = false
+                                    if (res.isSuccess) {
+                                        onProductUpdated(res.getOrThrow())
+                                    } else {
+                                        formError = res.exceptionOrNull()?.message ?: "Failed to update product"
+                                    }
                                 } else {
-                                    formError = res.exceptionOrNull()?.message ?: "Failed to create product"
+                                    val res = repository.createProduct(
+                                        categoryId = if (createNewCategory) null else selectedCategoryId,
+                                        newCategoryName = if (createNewCategory) newCategoryName else null,
+                                        name = productName,
+                                        brand = brand,
+                                        sizeSpec = sizeSpec,
+                                        sku = sku,
+                                        unit = unit,
+                                        openingStock = openingStockText.toIntOrNull() ?: 0,
+                                        minStockAlert = minAlertText.toIntOrNull() ?: 10,
+                                        imageBytes = compressedImage?.bytes
+                                    )
+                                    isSaving = false
+                                    if (res.isSuccess) {
+                                        onProductCreated(res.getOrThrow())
+                                    } else {
+                                        formError = res.exceptionOrNull()?.message ?: "Failed to create product"
+                                    }
                                 }
                             }
                         },
@@ -452,7 +510,11 @@ fun AddProductSheet(
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
-                            text = if (isSaving) "Saving..." else "Save Product",
+                            text = when {
+                                isSaving -> "Saving..."
+                                isEditMode -> "Update Product"
+                                else -> "Save Product"
+                            },
                             color = CardWhite,
                             fontWeight = FontWeight.Bold
                         )

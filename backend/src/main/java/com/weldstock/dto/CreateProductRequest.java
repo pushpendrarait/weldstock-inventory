@@ -39,6 +39,8 @@ public class CreateProductRequest {
     @JsonAlias("contentType")
     private String imageContentType;
 
+    private String depotId;
+
     public CreateProductRequest() {}
 
     public String getCategoryId() { return categoryId; }
@@ -73,4 +75,7 @@ public class CreateProductRequest {
 
     public String getImageContentType() { return imageContentType; }
     public void setImageContentType(String imageContentType) { this.imageContentType = imageContentType; }
+
+    public String getDepotId() { return depotId; }
+    public void setDepotId(String depotId) { this.depotId = depotId; }
 }

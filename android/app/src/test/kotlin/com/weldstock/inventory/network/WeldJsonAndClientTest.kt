@@ -34,9 +34,10 @@ class WeldJsonAndClientTest {
                 "service": "weldstock-inventory-api",
                 "database": "Neon PostgreSQL",
                 "dbConnected": true,
+                "depotsCount": 3,
                 "categoriesCount": 6,
                 "productsCount": 19,
-                "transactionsCount": 4
+                "transactionsCount": 0
               }
             }
         """.trimIndent()
@@ -48,8 +49,10 @@ class WeldJsonAndClientTest {
         assertEquals("UP", health.status)
         assertEquals("Neon PostgreSQL", health.database)
         assertTrue(health.dbConnected)
+        assertEquals(3L, health.depotsCount)
         assertEquals(6L, health.categoriesCount)
         assertEquals(19L, health.productsCount)
+        assertEquals(0L, health.transactionsCount)
         assertEquals(118L, health.latencyMs)
     }
 
@@ -127,7 +130,10 @@ class WeldJsonAndClientTest {
                   "brand": "Mangalam",
                   "sizeSpec": "3.15mm x 350mm",
                   "unit": "Boxes",
-                  "stockQuantity": 120,
+                  "stockQuantity": 0,
+                  "totalGlobalStock": 25,
+                  "depotId": "depot_thane_main",
+                  "depotName": "Thane Main Depot",
                   "minStockAlert": 20,
                   "hasImage": true,
                   "imageUrl": "/api/v1/products/prod_elec_mangalam_6013/image",
@@ -138,9 +144,35 @@ class WeldJsonAndClientTest {
         )
         assertEquals("prod_elec_mangalam_6013", prod.productId)
         assertEquals("Mangalam 6013", prod.name)
-        assertEquals(120, prod.stockQuantity)
+        assertEquals(0, prod.stockQuantity)
+        assertEquals(25, prod.totalGlobalStock)
+        assertEquals("depot_thane_main", prod.depotId)
+        assertEquals("Thane Main Depot", prod.depotName)
         assertTrue(prod.hasImage)
-        assertFalse(prod.isLowStock)
+        assertTrue(prod.isOutOfStock)
+
+        val depot = client.parseDepot(
+            WeldJson.parseObject(
+                """
+                {
+                  "depotId": "depot_thane_main",
+                  "name": "Thane Main Depot",
+                  "code": "THN-01",
+                  "location": "Wagle Estate, Thane",
+                  "defaultDepot": true,
+                  "displayOrder": 1,
+                  "productCount": 19,
+                  "totalStock": 0,
+                  "lowStockCount": 19
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("depot_thane_main", depot.depotId)
+        assertEquals("Thane Main Depot", depot.name)
+        assertEquals("THN-01", depot.code)
+        assertTrue(depot.defaultDepot)
+        assertEquals(0, depot.totalStock)
     }
 
     @Test
@@ -154,6 +186,8 @@ class WeldJsonAndClientTest {
                   "txnId": "txn_20261202_01",
                   "transactionCode": "TXN-20261202-0001",
                   "txnType": "SELL",
+                  "depotId": "depot_thane_main",
+                  "depotName": "Thane Main Depot",
                   "billNumber": "INV-2026-0412",
                   "challanNumber": "CH-2026-0198",
                   "comment": "Dispatched to Bharat Steel",
@@ -178,6 +212,8 @@ class WeldJsonAndClientTest {
 
         assertEquals("TXN-20261202-0001", txn.txnCode)
         assertEquals(CartMode.SELL, txn.txnType)
+        assertEquals("depot_thane_main", txn.depotId)
+        assertEquals("Thane Main Depot", txn.depotName)
         assertEquals("INV-2026-0412", txn.billNumber)
         assertEquals("CH-2026-0198", txn.challanNumber)
         assertEquals("Dispatched to Bharat Steel", txn.comment)
