@@ -134,7 +134,7 @@ fun AddProductSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = if (isEditMode) "Edit Product" else "Add New Product",
                             color = Slate900,
@@ -142,10 +142,10 @@ fun AddProductSheet(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isEditMode) {
-                                "Update SKU details or stock in ${activeDepotName ?: productToEdit?.depotName ?: "depot"}"
+                            text = if (productToEdit != null) {
+                                "Update SKU details or stock in ${activeDepotName ?: productToEdit.depotName ?: "depot"}"
                             } else {
-                                "Select existing or create a new category"
+                                "Select category or create a new one • ${activeDepotName ?: "Active Depot"}"
                             },
                             color = Slate600,
                             fontSize = 12.sp
@@ -319,13 +319,7 @@ fun AddProductSheet(
                         value = openingStockText,
                         onValueChange = { openingStockText = it.filter(Char::isDigit).take(5) },
                         label = {
-                            Text(
-                                if (isEditMode) {
-                                    "Depot Stock (${activeDepotName ?: productToEdit?.depotName ?: "Depot"})"
-                                } else {
-                                    "Opening Stock (${activeDepotName ?: "Depot"})"
-                                }
-                            )
+                            Text(if (isEditMode) "Depot Stock" else "Opening Stock")
                         },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -461,7 +455,7 @@ fun AddProductSheet(
                             isSaving = true
                             formError = null
                             scope.launch {
-                                if (isEditMode && productToEdit != null) {
+                                if (productToEdit != null) {
                                     val res = repository.updateProduct(
                                         productId = productToEdit.productId,
                                         categoryId = if (createNewCategory) null else selectedCategoryId,

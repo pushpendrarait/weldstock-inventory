@@ -191,7 +191,7 @@ fun DepotSelectorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = "Select Warehouse Depot",
                             color = Slate900,
@@ -205,7 +205,7 @@ fun DepotSelectorDialog(
                         )
                     }
                     TextButton(onClick = onDismiss) {
-                        Text("Close", color = Slate600, fontWeight = FontWeight.Bold)
+                        Text("Close", color = Slate600, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
 

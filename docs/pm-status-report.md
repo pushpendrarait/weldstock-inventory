@@ -3,9 +3,9 @@
 **To:** Project Stakeholder (`pushpendrarait`)  
 **From:** `weldstock-pm` (Project Manager & Spec Controller)  
 **Mission:** `001-weldstock-inventory-mvp`  
-**Release Tag:** `v1.0.0-qa`  
+**Release Tag:** `v1.1.0-qa`  
 **Date:** 2026-12-02  
-**Status:** **APPROVED & RELEASED (100% Complete Across All 7 Work Packages)**
+**Status:** **APPROVED & RELEASED (Multi-Depot + Admin CRUD + Clean `0` Stock & Cleared Test Ledger)**
 
 ---
 
@@ -44,11 +44,11 @@ Following the hierarchical multi-agent architecture established in Project Apex 
 
 | Verification Gate | Command / Target | Result |
 | :--- | :--- | :--- |
-| **Java 21 Backend Unit & Integration Suite** | `mvn -B clean test package` | **9/9 Passed** (0 failed, 0 skipped) |
-| **Android JVM Unit Suite & APK Assembly** | `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` | **10/10 Passed**; APK `12,637,720` bytes built cleanly |
-| **Live Cloud E2E API + Neon DB Suite** | `node tests/live-e2e-verify.mjs https://weldstock-backend.onrender.com` | **10/10 Passed** (`Neon PostgreSQL` `dbConnected: true`) |
-| **Android Emulator Visual & Flow Walkthrough** | `medium_phone` (API 36) connected to live Render + Neon | **PASS** (0 app crashes; 2 QA defects fixed & re-verified) |
-| **Firebase Hosting Portal & APK Download** | `https://weldstock-pushp.web.app/downloads/weldstock-inventory-testing.apk` | **HTTP 200** (`12,637,720` bytes, SHA-256 verified) |
+| **Java 21 Backend Unit & Integration Suite** | `mvn -B clean test package` | **11/11 Passed** (0 failed, 0 skipped) |
+| **Android JVM Unit Suite & APK Assembly** | `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon` | **10/10 Passed**; APK `12,577,208` bytes built cleanly |
+| **Live Cloud Multi-Depot, Zero-Stock & RBAC API Suite** | `https://weldstock-backend.onrender.com` (`dep-dc82sbd9fdbs73cp6bvg`) + Neon `weldstock-db` | **PASS** (`depotsCount=3`, `categoriesCount=6`, `productsCount=19`, `transactionsCount=0`, 3x19 SKU stocks=`0`, operator `403` RBAC, Admin create/edit/delete) |
+| **Android Emulator Visual & Flow Walkthrough** | `medium_phone` (API 36) connected to live Render + Neon | **PASS** (`ALL_EMULATOR_QA_CHECKS_PASSED`; 0 `AndroidRuntime:E` crashes; verified Depot Switcher, zero-stock cards, Admin Edit sheet, Empty Ledger, Operator role hiding) |
+| **Firebase Hosting Portal & APK Download** | `https://weldstock-pushp.web.app/downloads/weldstock-inventory-testing.apk` | **HTTP 200** (`12,577,208` bytes, SHA-256 verified) |
 
 ---
 
