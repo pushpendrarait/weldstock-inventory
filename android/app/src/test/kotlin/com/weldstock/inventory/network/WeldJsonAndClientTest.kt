@@ -1,0 +1,210 @@
+package com.weldstock.inventory.network
+
+import com.weldstock.inventory.model.CartMode
+import org.junit.Assert.*
+import org.junit.Test
+
+class WeldJsonAndClientTest {
+
+    @Test
+    fun testNormalizeBaseUrlStripsSlashesAndApiV1() {
+        assertEquals(
+            "https://weldstock-backend.onrender.com",
+            WeldApiClient.normalizeBaseUrl("https://weldstock-backend.onrender.com/")
+        )
+        assertEquals(
+            "https://weldstock-backend.onrender.com",
+            WeldApiClient.normalizeBaseUrl("  https://weldstock-backend.onrender.com/api/v1/  ")
+        )
+        assertEquals(
+            "http://10.0.2.2:8080",
+            WeldApiClient.normalizeBaseUrl("http://10.0.2.2:8080/API/V1")
+        )
+        assertEquals("", WeldApiClient.normalizeBaseUrl("   "))
+    }
+
+    @Test
+    fun testParseHealthWrappedApiResponse() {
+        val json = """
+            {
+              "success": true,
+              "message": "WeldStock API healthy",
+              "data": {
+                "status": "UP",
+                "service": "weldstock-inventory-api",
+                "database": "Neon PostgreSQL",
+                "dbConnected": true,
+                "categoriesCount": 6,
+                "productsCount": 19,
+                "transactionsCount": 4
+              }
+            }
+        """.trimIndent()
+
+        val client = WeldApiClient()
+        val health = client.parseHealthJson(json, WeldApiClient.RENDER_PROD_URL, 118L)
+
+        assertTrue(health.isOnline)
+        assertEquals("UP", health.status)
+        assertEquals("Neon PostgreSQL", health.database)
+        assertTrue(health.dbConnected)
+        assertEquals(6L, health.categoriesCount)
+        assertEquals(19L, health.productsCount)
+        assertEquals(118L, health.latencyMs)
+    }
+
+    @Test
+    fun testParseAuthResponseAndClearAuth() {
+        val authJson = """
+            {
+              "success": true,
+              "message": "Login successful",
+              "data": {
+                "token": "eyJhbGciOiJIUzI1NiJ9.weldstock.token",
+                "user": {
+                  "uid": "usr_operator_01",
+                  "username": "operator1",
+                  "fullName": "Ramesh Kumar",
+                  "businessName": "WeldStock Industrial Depot",
+                  "role": "ROLE_OPERATOR"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val client = WeldApiClient()
+        val result = client.parseAndStoreAuth(authJson)
+
+        assertEquals("eyJhbGciOiJIUzI1NiJ9.weldstock.token", result.token)
+        assertEquals("eyJhbGciOiJIUzI1NiJ9.weldstock.token", client.authToken)
+        assertEquals("usr_operator_01", client.activeUserId)
+        assertEquals("operator1", result.user.username)
+        assertEquals("Ramesh Kumar", result.user.fullName)
+        assertEquals("WeldStock Industrial Depot", result.user.businessName)
+        assertFalse(result.user.isAdmin)
+
+        client.clearAuth()
+        assertNull(client.authToken)
+        assertNull(client.activeUserId)
+    }
+
+    @Test
+    fun testParseCategoryAndProductPayloads() {
+        val client = WeldApiClient()
+
+        val cat = client.parseCategory(
+            WeldJson.parseObject(
+                """
+                {
+                  "categoryId": "cat_electrodes",
+                  "name": "Welding Electrodes",
+                  "description": "MS 6013 & 7018 electrodes",
+                  "iconKey": "electrode",
+                  "accentColorHex": "#0C831F",
+                  "displayOrder": 1,
+                  "productCount": 4,
+                  "lowStockCount": 1,
+                  "totalStock": 410
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("cat_electrodes", cat.categoryId)
+        assertEquals("Welding Electrodes", cat.name)
+        assertEquals("#0C831F", cat.accentColorHex)
+        assertEquals(4, cat.productCount)
+        assertEquals(410, cat.totalUnits)
+
+        val prod = client.parseProduct(
+            WeldJson.parseObject(
+                """
+                {
+                  "productId": "prod_elec_mangalam_6013",
+                  "categoryId": "cat_electrodes",
+                  "categoryName": "Welding Electrodes",
+                  "name": "Mangalam 6013",
+                  "sku": "MNG-6013-315",
+                  "brand": "Mangalam",
+                  "sizeSpec": "3.15mm x 350mm",
+                  "unit": "Boxes",
+                  "stockQuantity": 120,
+                  "minStockAlert": 20,
+                  "hasImage": true,
+                  "imageUrl": "/api/v1/products/prod_elec_mangalam_6013/image",
+                  "updatedAt": 1764652800000
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("prod_elec_mangalam_6013", prod.productId)
+        assertEquals("Mangalam 6013", prod.name)
+        assertEquals(120, prod.stockQuantity)
+        assertTrue(prod.hasImage)
+        assertFalse(prod.isLowStock)
+    }
+
+    @Test
+    fun testParseTransactionRecordAndInsufficientStockError() {
+        val client = WeldApiClient()
+
+        val txn = client.parseTransaction(
+            WeldJson.parseObject(
+                """
+                {
+                  "txnId": "txn_20261202_01",
+                  "transactionCode": "TXN-20261202-0001",
+                  "txnType": "SELL",
+                  "billNumber": "INV-2026-0412",
+                  "challanNumber": "CH-2026-0198",
+                  "comment": "Dispatched to Bharat Steel",
+                  "totalItems": 1,
+                  "totalUnits": 15,
+                  "createdByUsername": "operator1",
+                  "createdAt": 1764652800000,
+                  "items": [
+                    {
+                      "productId": "prod_elec_mangalam_6013",
+                      "productName": "Mangalam 6013",
+                      "unit": "Boxes",
+                      "quantity": 15,
+                      "stockBefore": 120,
+                      "stockAfter": 105
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        assertEquals("TXN-20261202-0001", txn.txnCode)
+        assertEquals(CartMode.SELL, txn.txnType)
+        assertEquals("INV-2026-0412", txn.billNumber)
+        assertEquals("CH-2026-0198", txn.challanNumber)
+        assertEquals("Dispatched to Bharat Steel", txn.comment)
+        assertEquals(1, txn.items.size)
+        assertEquals(120, txn.items.first().stockBefore)
+        assertEquals(105, txn.items.first().stockAfter)
+
+        val errorJson = """
+            {
+              "success": false,
+              "status": 409,
+              "code": "INSUFFICIENT_STOCK",
+              "message": "Insufficient stock for Mangalam 6013: requested 150, available 120",
+              "details": {
+                "productId": "prod_elec_mangalam_6013",
+                "productName": "Mangalam 6013",
+                "requestedQty": 150,
+                "availableQty": 120
+              }
+            }
+        """.trimIndent()
+
+        val apiEx = client.parseApiError(409, errorJson)
+        assertTrue(apiEx.isInsufficientStock)
+        assertEquals("INSUFFICIENT_STOCK", apiEx.errorCode)
+        assertEquals("prod_elec_mangalam_6013", apiEx.productId)
+        assertEquals(150, apiEx.requestedQty)
+        assertEquals(120, apiEx.availableQty)
+    }
+}

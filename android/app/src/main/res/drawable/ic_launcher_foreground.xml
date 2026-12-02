@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Inventory crate / box -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,44L54,32L78,44L78,72L54,84L30,72Z" />
+    <path
+        android:fillColor="#ECFDF5"
+        android:pathData="M30,44L54,56L78,44L54,32Z" />
+    <!-- Welding electrode & electric arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M40,68L68,40"
+        android:strokeWidth="4.5"
+        android:strokeColor="#0F172A"
+        android:strokeLineCap="round" />
+    <!-- Electric spark -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M66,30L70,38L78,36L71,43L76,50L68,46L62,52L64,43L57,38L65,37Z" />
+</vector>

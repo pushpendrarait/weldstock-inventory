@@ -1,0 +1,31 @@
+# Java / Maven / Render
+backend/target/
+*.jar
+*.war
+*.log
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.kotlin/
+android/captures/
+*.iml
+
+# Firebase
+.firebase/
+firebase-debug.log
+
+# Secrets & Environment
+.env
+.env.*
+*.pem
+*.key
+*.jks
+*.keystore
+
+# Node / OS
+node_modules/
+.DS_Store
+Thumbs.db

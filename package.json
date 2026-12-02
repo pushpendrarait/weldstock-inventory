@@ -1,0 +1,13 @@
+{
+  "name": "weldstock-inventory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "WeldStock Inventory - Hierarchical Multi-Agent Welding Electrode Inventory Management (Android + Java 21 Spring Boot + Neon PostgreSQL)",
+  "scripts": {
+    "status": "node orchestrator/orchestrator.js status",
+    "verify": "node orchestrator/orchestrator.js verify",
+    "pipeline": "node orchestrator/orchestrator.js pipeline",
+    "test": "node orchestrator/orchestrator.js verify"
+  }
+}

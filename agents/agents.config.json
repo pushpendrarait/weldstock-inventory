@@ -1,0 +1,213 @@
+{
+  "system": "WeldStock Inventory Hierarchical Multi-Agent Framework",
+  "version": "1.0.0",
+  "governance": "Apex-Pattern Spec-Driven Delivery",
+  "hierarchy": {
+    "rootCoordinator": "weldstock-pm",
+    "totalAgents": 7,
+    "pattern": "weldstock-pm -> [weldstock-ba, weldstock-tech-lead -> [weldstock-db, weldstock-java, weldstock-android, weldstock-deploy-qa]]"
+  },
+  "architecture": {
+    "model": "3-Tier Mobile-First Multi-Cloud Architecture",
+    "communication": "Native Android Jetpack Compose App <--HTTPS JSON + JWT--> Render Java 21 Spring Boot <--TLS/SSL JDBC Pool (HikariCP)--> Neon Serverless PostgreSQL (+ Firebase Hosting APK Download Portal)",
+    "frontend": {
+      "tier": "Tier 1 - Mobile Client (Pure Android App)",
+      "platform": "Native Android (Kotlin + Jetpack Compose)",
+      "uiStyle": "BigBasket & Swiggy Instamart Ergonomics",
+      "ownerAgent": "weldstock-android",
+      "entryArtifacts": [
+        "android/build.gradle.kts",
+        "android/app/build.gradle.kts",
+        "android/app/src/main/kotlin/com/weldstock/inventory/MainActivity.kt",
+        "android/app/src/main/kotlin/com/weldstock/inventory/network/WeldApiClient.kt",
+        "android/app/src/main/kotlin/com/weldstock/inventory/data/InventoryRepository.kt"
+      ]
+    },
+    "middleware": {
+      "tier": "Tier 2 - Application Middleware",
+      "platform": "Render Docker / Java 21 Spring Boot",
+      "runtime": "Docker (eclipse-temurin:21-jre-jammy) + Java 21 LTS + Spring Boot 3.2.3",
+      "ownerAgent": "weldstock-java",
+      "entryArtifacts": [
+        "backend/pom.xml",
+        "backend/Dockerfile",
+        "backend/src/main/java/com/weldstock/WeldStockApplication.java",
+        "backend/src/main/java/com/weldstock/config/NeonDataSourceConfig.java",
+        "render.yaml"
+      ]
+    },
+    "database": {
+      "tier": "Tier 3 - Persistence & ACID Inventory Ledger",
+      "platform": "Neon Serverless PostgreSQL",
+      "engine": "PostgreSQL 15/16 (Neon) with H2 PostgreSQL compatibility fallback for local tests",
+      "pooler": "HikariCP SSL JDBC Pool (sslmode=require, maximumPoolSize=5)",
+      "ownerAgent": "weldstock-db",
+      "entryArtifacts": [
+        "backend/src/main/resources/db/schema.sql",
+        "data-model.md"
+      ]
+    },
+    "distribution": {
+      "tier": "Testing APK Distribution & Status Portal",
+      "platform": "Firebase Hosting Spark Free Tier",
+      "ownerAgent": "weldstock-deploy-qa",
+      "entryArtifacts": [
+        "firebase.json",
+        ".firebaserc",
+        "hosting/index.html"
+      ]
+    }
+  },
+  "constraints": {
+    "singleModeCartInvariant": true,
+    "acidInventoryTransactions": true,
+    "usernamePasswordJwtAuth": true,
+    "freeTierOnly": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "agents": {
+    "weldstock-pm": {
+      "name": "Project Manager & Spec Controller",
+      "slug": "weldstock-pm",
+      "role": "Top Coordinator — Orchestration, Agent Reporting & Release Sign-Off",
+      "tier": "Governance",
+      "reportsTo": null,
+      "directReports": [
+        "weldstock-ba",
+        "weldstock-tech-lead"
+      ],
+      "duties": [
+        "Enforce Spec-Driven Development lifecycle (specify -> plan -> build -> verify -> deploy)",
+        "Collect status reports from BA, Database, Java Backend, Android Expert, and Cloud Deploy/QA agents",
+        "Maintain kanban.json work package lanes and tasks.md completion matrix",
+        "Certify final end-to-end delivery across Android APK, Render Java 21 API, Neon PostgreSQL, and Firebase APK portal"
+      ],
+      "artifacts": [
+        "spec.md",
+        "plan.md",
+        "tasks.md",
+        "kanban.json",
+        "docs/pm-status-report.md"
+      ]
+    },
+    "weldstock-ba": {
+      "name": "Business Analyst",
+      "slug": "weldstock-ba",
+      "role": "Welding Electrode Inventory Domain, BRD/PRD & WL-01..WL-08 Rules",
+      "tier": "Requirements & Domain",
+      "reportsTo": "weldstock-pm",
+      "directReports": [],
+      "duties": [
+        "Model welding electrode business workflows (Mangalam 6013, ESAB, Ador, MIG wire, safety gear)",
+        "Author docs/brd.md, docs/prd.md, and spec.md",
+        "Enforce single-mode Cart Invariant (all + ADD or all - SELL) and Bill/Challan/Comment checkout requirements"
+      ],
+      "artifacts": [
+        "docs/brd.md",
+        "docs/prd.md",
+        "spec.md"
+      ]
+    },
+    "weldstock-tech-lead": {
+      "name": "Technical Lead",
+      "slug": "weldstock-tech-lead",
+      "role": "3-Tier Architecture, REST API Contracts & Cross-Team Integration",
+      "tier": "Cross-Tier Architecture",
+      "reportsTo": "weldstock-pm",
+      "directReports": [
+        "weldstock-db",
+        "weldstock-java",
+        "weldstock-android",
+        "weldstock-deploy-qa"
+      ],
+      "duties": [
+        "Own end-to-end REST contract between Android Jetpack Compose, Render Java 21 Spring Boot, and Neon PostgreSQL",
+        "Verify ACID row-locking semantics, image upload compression, and JWT security boundaries"
+      ],
+      "artifacts": [
+        "plan.md",
+        "docs/technical-spec.md"
+      ]
+    },
+    "weldstock-db": {
+      "name": "Database Creation Expert",
+      "slug": "weldstock-db",
+      "role": "Tier 3 — Neon Serverless PostgreSQL Schema, Images & ACID Stock Locks",
+      "tier": "Tier 3: Database (Neon Serverless PostgreSQL)",
+      "reportsTo": "weldstock-tech-lead",
+      "reportsAlsoTo": "weldstock-pm",
+      "directReports": [],
+      "duties": [
+        "Design idempotent PostgreSQL + H2 schema in backend/src/main/resources/db/schema.sql",
+        "Support users, categories, products, product_images, inventory_transactions, inventory_transaction_items, and audit_logs",
+        "Seed default welding electrode categories and products including Mangalam 6013"
+      ],
+      "artifacts": [
+        "backend/src/main/resources/db/schema.sql",
+        "data-model.md"
+      ]
+    },
+    "weldstock-java": {
+      "name": "Java Backend Developer",
+      "slug": "weldstock-java",
+      "role": "Tier 2 — Java 21 Spring Boot Middleware on Render",
+      "tier": "Tier 2: Middleware (Render Docker / Java 21 Spring Boot)",
+      "reportsTo": "weldstock-tech-lead",
+      "reportsAlsoTo": "weldstock-pm",
+      "directReports": [],
+      "duties": [
+        "Build Java 21 LTS + Spring Boot 3.2.3 REST API with JWT username/password authentication",
+        "Implement Category & Product creation with optional image upload and image serving",
+        "Implement ACID @Transactional cart commit with pessimistic row lock, Bill/Challan/Comment persistence, and stock +/- validation"
+      ],
+      "artifacts": [
+        "backend/pom.xml",
+        "backend/Dockerfile",
+        "backend/src/main/java/com/weldstock/WeldStockApplication.java",
+        "backend/src/main/java/com/weldstock/config/NeonDataSourceConfig.java",
+        "render.yaml"
+      ]
+    },
+    "weldstock-android": {
+      "name": "Android UI Expert",
+      "slug": "weldstock-android",
+      "role": "Tier 1 — BigBasket / Instamart Inspired Jetpack Compose Android App",
+      "tier": "Tier 1: Mobile Client (Android Kotlin + Compose)",
+      "reportsTo": "weldstock-tech-lead",
+      "reportsAlsoTo": "weldstock-pm",
+      "directReports": [],
+      "duties": [
+        "Design BigBasket/Instamart style Category-First Home, Product Cards, Add Product Modal with Optional Image Picker, Single-Mode Cart (+ Add / - Sell), and Bill/Challan/Comment Checkout",
+        "Connect all screens to live Render Java 21 REST backend with pure Kotlin JSON & unit tests",
+        "Build verified debug testing APK and verify layouts on Android emulator"
+      ],
+      "artifacts": [
+        "android/app/build.gradle.kts",
+        "android/app/src/main/kotlin/com/weldstock/inventory/MainActivity.kt",
+        "android/app/src/main/kotlin/com/weldstock/inventory/network/WeldApiClient.kt",
+        "android/app/src/main/kotlin/com/weldstock/inventory/ui/screens/MainAppContainer.kt"
+      ]
+    },
+    "weldstock-deploy-qa": {
+      "name": "Cloud Release & QA Lead",
+      "slug": "weldstock-deploy-qa",
+      "role": "Neon + Render + Firebase APK Portal Deployment & E2E QA Certification",
+      "tier": "Deployment & QA (All Cloud Tiers + Emulator)",
+      "reportsTo": "weldstock-tech-lead",
+      "reportsAlsoTo": "weldstock-pm",
+      "directReports": [],
+      "duties": [
+        "Provision Neon DB, deploy Java Docker service on Render Free Tier, and publish APK download portal on Firebase Hosting",
+        "Execute Maven JUnit tests, Gradle Android tests & APK build, live Render+Neon E2E API tests, and Android emulator visual checks",
+        "Maintain GitHub repository sync and produce Release Certification evidence"
+      ],
+      "artifacts": [
+        "firebase.json",
+        "hosting/index.html",
+        "docs/deployment/deployment-guide.md",
+        "docs/qa/test-plan-and-cases.md",
+        "docs/qa/test-evidence-and-release-certification.md"
+      ]
+    }
+  }
+}
