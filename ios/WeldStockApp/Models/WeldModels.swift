@@ -256,7 +256,7 @@ struct HealthStatus: Equatable, Sendable {
     let transactionsCount: Int
     let latencyMs: Int
     let url: String
-    let isOnline: Bool
+    var isOnline: Bool
     let message: String?
     let timestamp: Int64
 }
