@@ -1,17 +1,17 @@
 {
   "system": "WeldStock Inventory Hierarchical Multi-Agent Framework",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "governance": "Apex-Pattern Spec-Driven Delivery",
   "hierarchy": {
     "rootCoordinator": "weldstock-pm",
-    "totalAgents": 7,
-    "pattern": "weldstock-pm -> [weldstock-ba, weldstock-tech-lead -> [weldstock-db, weldstock-java, weldstock-android, weldstock-deploy-qa]]"
+    "totalAgents": 8,
+    "pattern": "weldstock-pm -> [weldstock-ba, weldstock-tech-lead -> [weldstock-db, weldstock-java, weldstock-android, weldstock-ios, weldstock-deploy-qa]]"
   },
   "architecture": {
-    "model": "3-Tier Mobile-First Multi-Cloud Architecture",
-    "communication": "Native Android Jetpack Compose App <--HTTPS JSON + JWT--> Render Java 21 Spring Boot <--TLS/SSL JDBC Pool (HikariCP)--> Neon Serverless PostgreSQL (+ Firebase Hosting APK Download Portal)",
+    "model": "3-Tier Cross-Platform Mobile-First Multi-Cloud Architecture",
+    "communication": "Native Android (Jetpack Compose) & Native iOS (SwiftUI) <--HTTPS JSON + JWT--> Render Java 21 Spring Boot <--TLS/SSL JDBC Pool (HikariCP)--> Neon Serverless PostgreSQL (+ Firebase Hosting & GitHub Releases/Actions)",
     "frontend": {
-      "tier": "Tier 1 - Mobile Client (Pure Android App)",
+      "tier": "Tier 1A - Mobile Client (Native Android App)",
       "platform": "Native Android (Kotlin + Jetpack Compose)",
       "uiStyle": "BigBasket & Swiggy Instamart Ergonomics",
       "ownerAgent": "weldstock-android",
@@ -21,6 +21,19 @@
         "android/app/src/main/kotlin/com/weldstock/inventory/MainActivity.kt",
         "android/app/src/main/kotlin/com/weldstock/inventory/network/WeldApiClient.kt",
         "android/app/src/main/kotlin/com/weldstock/inventory/data/InventoryRepository.kt"
+      ]
+    },
+    "frontendIos": {
+      "tier": "Tier 1B - Mobile Client (Native iOS App)",
+      "platform": "Native iOS 16+ (Swift 5.9+ / SwiftUI / XcodeGen)",
+      "uiStyle": "BigBasket & Swiggy Instamart Ergonomics (SwiftUI Native)",
+      "ownerAgent": "weldstock-ios",
+      "entryArtifacts": [
+        "ios/project.yml",
+        "ios/WeldStockApp/WeldStockApp.swift",
+        "ios/WeldStockApp/Network/WeldApiClient.swift",
+        "ios/WeldStockApp/Views/MainTabView.swift",
+        ".github/workflows/ios-build.yml"
       ]
     },
     "middleware": {
@@ -118,6 +131,7 @@
         "weldstock-db",
         "weldstock-java",
         "weldstock-android",
+        "weldstock-ios",
         "weldstock-deploy-qa"
       ],
       "duties": [
@@ -186,6 +200,28 @@
         "android/app/src/main/kotlin/com/weldstock/inventory/MainActivity.kt",
         "android/app/src/main/kotlin/com/weldstock/inventory/network/WeldApiClient.kt",
         "android/app/src/main/kotlin/com/weldstock/inventory/ui/screens/MainAppContainer.kt"
+      ]
+    },
+    "weldstock-ios": {
+      "name": "iOS UI Expert",
+      "slug": "weldstock-ios",
+      "role": "Tier 1B — BigBasket / Instamart Inspired SwiftUI Native iOS App (iOS 16+)",
+      "tier": "Tier 1B: Mobile Client (iOS SwiftUI + XcodeGen)",
+      "reportsTo": "weldstock-tech-lead",
+      "reportsAlsoTo": "weldstock-pm",
+      "directReports": [],
+      "duties": [
+        "Implement native SwiftUI iOS client with identical functionality: Login/Register, Depot Switcher & Admin Depot Creation, Category-First Home, Product Cards, Add/Edit/Delete Product with PhotosPicker compression, Single-Mode Cart (+ ADD / - SELL), Bill/Challan/Comment checkout, and Depot Ledger",
+        "Connect cleanly to https://weldstock-backend.onrender.com with 60s Render cold-start tolerance and Bearer JWT auth",
+        "Author XCTest unit tests and .github/workflows/ios-build.yml (macos-15 XcodeGen + Simulator tests + unsigned .ipa artifact)"
+      ],
+      "artifacts": [
+        "ios/project.yml",
+        "ios/WeldStockApp/WeldStockApp.swift",
+        "ios/WeldStockApp/Models/WeldModels.swift",
+        "ios/WeldStockApp/Network/WeldApiClient.swift",
+        "ios/WeldStockApp/Views/MainTabView.swift",
+        ".github/workflows/ios-build.yml"
       ]
     },
     "weldstock-deploy-qa": {

@@ -3,7 +3,7 @@
 /**
  * WeldStock Inventory - Hierarchical Multi-Agent Orchestrator CLI (Apex Pattern)
  * Hierarchy:
- *   weldstock-pm -> [weldstock-ba, weldstock-tech-lead -> [weldstock-db, weldstock-java, weldstock-android, weldstock-deploy-qa]]
+ *   weldstock-pm -> [weldstock-ba, weldstock-tech-lead -> [weldstock-db, weldstock-java, weldstock-android, weldstock-ios, weldstock-deploy-qa]]
  */
 
 import fs from 'fs';
@@ -21,7 +21,7 @@ const BANNER = `
 ========================================================================
 ⚡ WELDSTOCK INVENTORY: WELDING ELECTRODE INVENTORY PLATFORM
    Hierarchical Multi-Agent Orchestrator (Apex Pattern)
-   Android Jetpack Compose + Java 21 Render API + Neon PostgreSQL
+   Android Compose + iOS SwiftUI + Java 21 Render API + Neon PostgreSQL
 ========================================================================
 `;
 
@@ -107,6 +107,14 @@ function verifyConstraints() {
         fs.existsSync(path.join(ROOT_DIR, 'android', 'app', 'build.gradle.kts')) &&
         fs.existsSync(path.join(ROOT_DIR, 'android', 'app', 'src', 'main', 'kotlin', 'com', 'weldstock', 'inventory', 'MainActivity.kt')) &&
         fs.existsSync(path.join(ROOT_DIR, 'android', 'app', 'src', 'main', 'kotlin', 'com', 'weldstock', 'inventory', 'network', 'WeldApiClient.kt'))
+    },
+    {
+      name: 'Native SwiftUI iOS Client & macOS CI (ios/ + ios-build.yml)',
+      ok: () =>
+        fs.existsSync(path.join(ROOT_DIR, 'ios', 'project.yml')) &&
+        fs.existsSync(path.join(ROOT_DIR, 'ios', 'WeldStockApp', 'WeldStockApp.swift')) &&
+        fs.existsSync(path.join(ROOT_DIR, 'ios', 'WeldStockApp', 'Network', 'WeldApiClient.swift')) &&
+        fs.existsSync(path.join(ROOT_DIR, '.github', 'workflows', 'ios-build.yml'))
     },
     {
       name: 'Firebase Hosting APK Download Portal (firebase.json + hosting/index.html)',

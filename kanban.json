@@ -44,6 +44,12 @@
         "title": "Final PM Audit, Emulator Walkthrough & Release Sign-Off",
         "agent": "weldstock-pm",
         "completedAt": "2026-12-02T16:48:00+05:30"
+      },
+      {
+        "id": "WP08",
+        "title": "Native iOS SwiftUI App (Multi-Depot + Admin CRUD) & macOS CI",
+        "agent": "weldstock-ios",
+        "completedAt": "2026-12-04T22:50:00+05:30"
       }
     ],
     "review": [],

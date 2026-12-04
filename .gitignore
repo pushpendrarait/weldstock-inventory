@@ -13,6 +13,13 @@ android/.kotlin/
 android/captures/
 *.iml
 
+# iOS / Xcode
+ios/build/
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+ios/DerivedData/
+*.ipa
+
 # Firebase
 .firebase/
 firebase-debug.log

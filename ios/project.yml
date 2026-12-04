@@ -1,0 +1,54 @@
+name: WeldStockInventory
+options:
+  bundleIdPrefix: com.weldstock
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  WeldStockInventory:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: WeldStockApp
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.weldstock.inventory
+        PRODUCT_NAME: WeldStockInventory
+        PRODUCT_MODULE_NAME: WeldStockInventory
+        INFOPLIST_FILE: WeldStockApp/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: "NO"
+        CODE_SIGN_STYLE: Automatic
+    scheme:
+      testTargets:
+        - WeldStockInventoryTests
+      gatherCoverageData: false
+
+  WeldStockInventoryTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: WeldStockTests
+    dependencies:
+      - target: WeldStockInventory
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.weldstock.inventory.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.9"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
