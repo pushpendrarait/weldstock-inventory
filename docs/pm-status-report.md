@@ -11,16 +11,17 @@
 
 ## 1. Hierarchical Multi-Agent Execution Summary (Project Apex Pattern)
 
-Following the hierarchical multi-agent architecture established in Project Apex (`agents/agents.config.json` & `orchestrator/orchestrator.js`), all specialized agents executed their scoped tiers and submitted formal status reports back to `weldstock-pm`:
+Following the hierarchical multi-agent architecture established in Project Apex (`agents/agents.config.json` & `orchestrator/orchestrator.js`), all 8 specialized agents executed their scoped tiers and submitted formal status reports back to `weldstock-pm`:
 
 ```text
 [weldstock-pm] Project Manager & Spec Controller (Root Coordinator)
 ├── [weldstock-ba] Business Analyst — WP02 Complete (docs/brd.md, docs/prd.md, spec.md, plan.md, docs/technical-spec.md, tasks.md)
 └── [weldstock-tech-lead] Technical Lead — Cross-Tier API & Schema Governance
     ├── [weldstock-db] Database Creation Expert — WP03 Complete (schema.sql, data-model.md; H2 PG-Mode verified)
-    ├── [weldstock-java] Java Backend Developer — WP04 Complete (Java 21 Spring Boot 3.2.3, Dockerfile, render.yaml; 9/9 Maven tests passed)
+    ├── [weldstock-java] Java Backend Developer — WP04 Complete (Java 21 Spring Boot 3.2.3, Dockerfile, render.yaml; 11/11 Maven tests passed)
     ├── [weldstock-android] Android UI Expert — WP05 Complete (Kotlin + Jetpack Compose BigBasket/Instamart UI; 10/10 Gradle unit tests passed)
-    └── [weldstock-deploy-qa] Cloud Release & QA Lead — WP06 Complete (Neon DB + Render Docker + Firebase Portal + GitHub Release + 10/10 live E2E + Emulator QA)
+    ├── [weldstock-ios] iOS UI Expert — WP08 Complete (Swift 5.9+ / SwiftUI iOS 16+ UI, XcodeGen + XCTest + macOS CI `.github/workflows/ios-build.yml`)
+    └── [weldstock-deploy-qa] Cloud Release & QA Lead — WP06 Complete (Neon DB + Render Docker + Firebase Portal + GitHub Release + Emulator QA)
 ```
 
 ---

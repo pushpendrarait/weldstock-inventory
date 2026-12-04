@@ -62,7 +62,7 @@ struct AddEditProductSheet: View {
         _minAlertText = State(initialValue: String(productToEdit?.minStockAlert ?? 10))
     }
 
-    private var isEditMode: Bool { productToEdit != null }
+    private var isEditMode: Bool { productToEdit != nil }
 
     var body: some View {
         NavigationStack {
