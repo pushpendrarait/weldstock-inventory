@@ -17,9 +17,9 @@ import java.util.Base64
 import java.util.UUID
 
 class WeldApiClient(
-    baseUrl: String = RENDER_PROD_URL
+    baseUrl: String = FIREBASE_SPARK_URL
 ) {
-    var baseUrl: String = normalizeBaseUrl(baseUrl).ifEmpty { RENDER_PROD_URL }
+    var baseUrl: String = normalizeBaseUrl(baseUrl).ifEmpty { FIREBASE_SPARK_URL }
         set(value) {
             val norm = normalizeBaseUrl(value)
             if (norm.isNotEmpty()) {
@@ -27,10 +27,37 @@ class WeldApiClient(
             }
         }
 
+    val isFirebaseMode: Boolean
+        get() = baseUrl.startsWith("firebase://", ignoreCase = true)
+
+    internal val firestoreClient = FirestoreRestClient()
+
     var authToken: String? = null
+        set(value) {
+            field = value
+            firestoreClient.authToken = value
+        }
+
     var activeUserId: String? = null
+        set(value) {
+            field = value
+            firestoreClient.activeUserId = value
+        }
+
+    var onSessionUpdated: ((UserProfile) -> Unit)? = null
+        set(value) {
+            field = value
+            firestoreClient.onSessionUpdated = value
+        }
+
+    fun restoreSession(user: UserProfile) {
+        authToken = user.jwtToken
+        activeUserId = user.uid
+        firestoreClient.restoreSession(user)
+    }
 
     companion object {
+        const val FIREBASE_SPARK_URL = "firebase://weldstock-pushp"
         const val RENDER_PROD_URL = "https://weldstock-backend.onrender.com"
         const val EMULATOR_LOCAL_URL = "http://10.0.2.2:8080"
         const val CONNECT_TIMEOUT_MS = 20_000
@@ -109,6 +136,9 @@ class WeldApiClient(
     suspend fun checkHealth(customUrl: String? = null): HealthStatus? = withContext(Dispatchers.IO) {
         val targetBase = normalizeBaseUrl(customUrl ?: baseUrl)
         if (targetBase.isEmpty()) return@withContext null
+        if (targetBase.startsWith("firebase://", ignoreCase = true)) {
+            return@withContext firestoreClient.checkHealth()
+        }
 
         val endpoint = buildUrl("/api/v1/health", targetBase)
         val startedAt = System.currentTimeMillis()
@@ -127,6 +157,12 @@ class WeldApiClient(
 
     suspend fun login(username: String, password: String): Result<AuthResult> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                val res = firestoreClient.login(username, password)
+                authToken = res.token
+                activeUserId = res.user.uid
+                return@runCatching res
+            }
             val body = WeldJson.encode(
                 mapOf(
                     "username" to username.trim(),
@@ -145,6 +181,12 @@ class WeldApiClient(
         password: String
     ): Result<AuthResult> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                val res = firestoreClient.register(fullName, businessName, username, password)
+                authToken = res.token
+                activeUserId = res.user.uid
+                return@runCatching res
+            }
             val payload = linkedMapOf<String, Any?>(
                 "username" to username.trim(),
                 "password" to password,
@@ -161,6 +203,9 @@ class WeldApiClient(
 
     suspend fun fetchMe(): Result<UserProfile> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.fetchMe()
+            }
             val raw = httpRequest(buildUrl("/api/v1/auth/me"), "GET")
             val data = extractDataObject(raw)
             val userMap = data.obj("user") ?: data
@@ -171,6 +216,7 @@ class WeldApiClient(
     fun clearAuth() {
         authToken = null
         activeUserId = null
+        firestoreClient.clearAuth()
     }
 
     // =========================================================================
@@ -179,6 +225,9 @@ class WeldApiClient(
 
     suspend fun fetchDepots(): Result<List<Depot>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.fetchDepots()
+            }
             val raw = httpRequest(buildUrl("/api/v1/depots"), "GET")
             val dataList = extractDataArray(raw)
             dataList.mapNotNull { item ->
@@ -194,6 +243,9 @@ class WeldApiClient(
         location: String? = null
     ): Result<Depot> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.createDepot(name, code, location)
+            }
             val payload = linkedMapOf<String, Any?>(
                 "name" to name.trim()
             )
@@ -213,6 +265,9 @@ class WeldApiClient(
         depotId: String? = null
     ): Result<List<Category>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.fetchCategories(query, depotId)
+            }
             val params = mutableListOf<String>()
             if (!query.isNullOrBlank()) params.add("q=${encodeQuery(query.trim())}")
             if (!depotId.isNullOrBlank()) params.add("depotId=${encodeQuery(depotId.trim())}")
@@ -233,6 +288,9 @@ class WeldApiClient(
         accentColorHex: String = "#0C831F"
     ): Result<Category> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.createCategory(name, description, iconKey, accentColorHex)
+            }
             val payload = linkedMapOf<String, Any?>(
                 "name" to name.trim(),
                 "iconKey" to iconKey,
@@ -255,6 +313,9 @@ class WeldApiClient(
         depotId: String? = null
     ): Result<List<Product>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.fetchProducts(categoryId, query, lowStockOnly, depotId)
+            }
             val params = mutableListOf<String>()
             if (!categoryId.isNullOrBlank()) params.add("categoryId=${encodeQuery(categoryId)}")
             if (!query.isNullOrBlank()) params.add("q=${encodeQuery(query.trim())}")
@@ -285,6 +346,12 @@ class WeldApiClient(
         imageContentType: String = "image/jpeg"
     ): Result<Product> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.createProduct(
+                    categoryId, newCategoryName, name, brand, sizeSpec, sku,
+                    unit, openingStock, minStockAlert, depotId, imageBytes, imageContentType
+                )
+            }
             val payload = linkedMapOf<String, Any?>(
                 "name" to name.trim(),
                 "unit" to unit.trim().ifEmpty { "Boxes" },
@@ -339,6 +406,12 @@ class WeldApiClient(
         removeImage: Boolean = false
     ): Result<Product> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.updateProduct(
+                    productId, categoryId, newCategoryName, name, brand, sizeSpec, sku,
+                    unit, depotId, stockQuantity, minStockAlert, imageBytes, imageContentType, removeImage
+                )
+            }
             val payload = linkedMapOf<String, Any?>(
                 "name" to name.trim(),
                 "unit" to unit.trim().ifEmpty { "Boxes" },
@@ -374,6 +447,9 @@ class WeldApiClient(
 
     suspend fun deleteProduct(productId: String): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.deleteProduct(productId)
+            }
             val raw = httpRequest(
                 buildUrl("/api/v1/products/${encodeQuery(productId)}"),
                 "DELETE"
@@ -388,6 +464,9 @@ class WeldApiClient(
         imageBytes: ByteArray,
         contentType: String = "image/jpeg"
     ): Product = withContext(Dispatchers.IO) {
+        if (isFirebaseMode) {
+            return@withContext firestoreClient.uploadProductImage(productId, imageBytes, contentType)
+        }
         val boundary = "----WeldStockBoundary${UUID.randomUUID().toString().replace("-", "")}"
         val url = buildUrl("/api/v1/products/${encodeQuery(productId)}/image")
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -426,6 +505,9 @@ class WeldApiClient(
     }
 
     suspend fun fetchProductImageBytes(productId: String): ByteArray? = withContext(Dispatchers.IO) {
+        if (isFirebaseMode) {
+            return@withContext firestoreClient.fetchProductImageBytes(productId)
+        }
         val endpoint = buildUrl("/api/v1/products/${encodeQuery(productId)}/image")
         var conn: HttpURLConnection? = null
         try {
@@ -472,6 +554,11 @@ class WeldApiClient(
         depotId: String? = null
     ): Result<TransactionRecord> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.submitTransaction(
+                    txnType, billNumber, challanNumber, comment, items, depotId
+                )
+            }
             val itemPayloads = items.map { item ->
                 linkedMapOf<String, Any?>(
                     "productId" to item.product.productId,
@@ -498,6 +585,9 @@ class WeldApiClient(
         limit: Int = 50
     ): Result<List<TransactionRecord>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (isFirebaseMode) {
+                return@runCatching firestoreClient.fetchTransactions(typeFilter, query, depotId, limit)
+            }
             val params = mutableListOf("limit=$limit")
             if (typeFilter != null) params.add("type=${typeFilter.apiValue}")
             if (!query.isNullOrBlank()) params.add("q=${encodeQuery(query.trim())}")

@@ -3,487 +3,213 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WeldStock Inventory — Testing APK &amp; Cloud Status Portal</title>
-  <style>
-    :root {
-      --emerald: #0C831F;
-      --emerald-dark: #075E15;
-      --emerald-light: #E8F7EA;
-      --emerald-border: #B6E3BD;
-      --amber: #F8CB46;
-      --amber-tint: #FFF8E1;
-      --amber-border: #F4D57A;
-      --crimson: #D92D20;
-      --blue: #1565C0;
-      --bg: #F4F6FB;
-      --card: #FFFFFF;
-      --border: #E2E8F0;
-      --slate-900: #0F172A;
-      --slate-600: #475569;
-      --slate-400: #94A3B8;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: var(--sans);
-      background: var(--bg);
-      color: var(--slate-900);
-      line-height: 1.5;
-      padding: 20px 16px 48px;
-    }
-
-    .container {
-      max-width: 960px;
-      margin: 0 auto;
-      display: grid;
-      gap: 18px;
-    }
-
-    .hero {
-      background: linear-gradient(135deg, #0C831F 0%, #085F16 100%);
-      color: #FFFFFF;
-      border-radius: 22px;
-      padding: 28px 24px;
-      box-shadow: 0 12px 28px rgba(12, 131, 31, 0.18);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
-    }
-
-    .badge {
-      display: inline-block;
-      background: var(--amber);
-      color: var(--slate-900);
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      padding: 4px 10px;
-      border-radius: 8px;
-      margin-bottom: 10px;
-    }
-
-    .hero h1 {
-      font-size: clamp(24px, 4vw, 32px);
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      margin-bottom: 6px;
-    }
-
-    .hero p {
-      max-width: 560px;
-      font-size: 14px;
-      color: rgba(255, 255, 255, 0.9);
-    }
-
-    .download-box {
-      background: rgba(255, 255, 255, 0.12);
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      border-radius: 16px;
-      padding: 16px;
-      min-width: 270px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .btn-download {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      background: var(--amber);
-      color: var(--slate-900);
-      text-decoration: none;
-      font-weight: 800;
-      font-size: 15px;
-      padding: 14px 18px;
-      border-radius: 12px;
-      transition: transform 0.15s ease, box-shadow 0.15s ease;
-      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.18);
-    }
-
-    .btn-download:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.24);
-    }
-
-    .apk-meta {
-      font-size: 12px;
-      color: rgba(255, 255, 255, 0.92);
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .grid-2 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 16px;
-    }
-
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .card h2 {
-      font-size: 17px;
-      font-weight: 800;
-      color: var(--slate-900);
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-size: 12px;
-      font-weight: 700;
-      padding: 5px 11px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: #F8FAFC;
-    }
-
-    .pill.online {
-      background: var(--emerald-light);
-      border-color: var(--emerald-border);
-      color: var(--emerald-dark);
-    }
-
-    .pill.warming {
-      background: var(--amber-tint);
-      border-color: var(--amber-border);
-      color: #9A6700;
-    }
-
-    .pill.error {
-      background: #FEF2F2;
-      border-color: #FECACA;
-      color: var(--crimson);
-    }
-
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: currentColor;
-    }
-
-    .kv-list {
-      display: grid;
-      gap: 8px;
-      font-size: 13px;
-    }
-
-    .kv-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 8px 10px;
-      background: #F8FAFC;
-      border-radius: 10px;
-      border: 1px solid #EEF2F7;
-    }
-
-    .kv-label { color: var(--slate-600); font-weight: 600; }
-    .kv-val { font-weight: 700; color: var(--slate-900); text-align: right; word-break: break-all; }
-    .mono { font-family: var(--mono); font-size: 12px; }
-
-    .checksum-box {
-      background: #F8FAFC;
-      border: 1px dashed #CBD5E1;
-      border-radius: 10px;
-      padding: 10px 12px;
-      font-family: var(--mono);
-      font-size: 11px;
-      word-break: break-all;
-      color: var(--slate-900);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    button.btn-sm {
-      border: 1px solid var(--emerald-border);
-      background: var(--emerald-light);
-      color: var(--emerald-dark);
-      font-weight: 700;
-      font-size: 12px;
-      padding: 6px 11px;
-      border-radius: 8px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-
-    button.btn-sm:hover { background: #D7F0DB; }
-
-    .cred-card {
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px;
-      background: #FAFCFF;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .cred-role {
-      font-size: 11px;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--emerald);
-    }
-
-    .steps {
-      padding-left: 18px;
-      display: grid;
-      gap: 8px;
-      font-size: 13px;
-      color: var(--slate-600);
-    }
-
-    .steps strong { color: var(--slate-900); }
-
-    .footer {
-      text-align: center;
-      font-size: 12px;
-      color: var(--slate-400);
-      margin-top: 6px;
-    }
-
-    .footer a { color: var(--emerald); text-decoration: none; font-weight: 600; }
-  </style>
+  <title>WeldStock Inventory — Cloud Web App &amp; Mobile Distribution</title>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="container">
-    <section class="hero">
-      <div>
-        <span class="badge">QA RELEASE PORTAL • ANDROID TESTING BUILD</span>
-        <h1>WeldStock Inventory</h1>
-        <p>
-          Category-first welding consumables stock control (electrodes, filler wires, cutting wheels &amp; safety gear)
-          powered by Java 21 Spring Boot on Render &amp; Neon Serverless PostgreSQL.
-        </p>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">WS</div>
+        <div>
+          <div class="brand-title">WeldStock Inventory</div>
+          <div class="brand-sub" id="brandSubText">Firebase Spark Cloud • Live Multi-Depot</div>
+        </div>
       </div>
-      <div class="download-box">
-        <a class="btn-download" href="downloads/weldstock-inventory-testing.apk" download="weldstock-inventory-testing.apk">
-          <span>&#11015;</span> Download Testing APK
-        </a>
-        <div class="apk-meta">
-          <span>v1.1.0-qa (Debug QA)</span>
-          <span>11.99 MB (12,577,208 B)</span>
+
+      <div class="topbar-actions">
+        <span id="healthPill" class="pill warming">
+          <span class="dot"></span>
+          <span id="healthPillText">Checking Cloud...</span>
+        </span>
+        <button id="langToggleBtn" class="btn btn-outline btn-sm" type="button">हिन्दी</button>
+        <div id="userTopControls" class="hidden" style="display:flex;align-items:center;gap:8px;">
+          <span id="userChip" class="pill online">Operator</span>
+          <button id="logoutBtn" class="btn btn-soft-crimson btn-sm" type="button">Sign Out</button>
         </div>
-        <div class="apk-meta">
-          <span>Android 8.0+ (API 26–35)</span>
-          <a href="https://github.com/pushpendrarait/weldstock-inventory/releases/tag/v1.1.0-qa" target="_blank" rel="noopener" style="color:#F8CB46;font-weight:700;text-decoration:none;">GitHub Release v1.1.0-qa &#8599;</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Unauthenticated Auth + APK/IPA Portal View -->
+    <section id="authSection" style="display:grid;gap:18px;">
+      <div class="auth-layout">
+        <div class="hero-banner">
+          <span class="hero-badge">100% FIREBASE SPARK • WEB + ANDROID + iOS</span>
+          <h1>Multi-Depot Welding Consumables Control</h1>
+          <p>
+            Manage Mangalam 6013/7018 electrodes, ER70S-6 MIG spools, cutting wheels, and safety gear across
+            <em>Thane Main</em>, <em>Bhiwandi</em>, and <em>Navi Mumbai</em> depots with single-mode <strong>+ ADD / - SELL</strong>
+            challan vouchers.
+          </p>
+          <div class="demo-pills">
+            <button type="button" class="demo-btn" data-quick-user="operator1" data-quick-pass="WeldStock@2026">
+              <div>
+                <div style="font-size:11px;font-weight:800;color:var(--amber);">DEPOT OPERATOR (TAP TO FILL)</div>
+                <div class="mono" style="font-size:13px;">operator1 / WeldStock@2026</div>
+              </div>
+              <span>Use ↗</span>
+            </button>
+            <button type="button" class="demo-btn" data-quick-user="admin" data-quick-pass="WeldAdmin@2026">
+              <div>
+                <div style="font-size:11px;font-weight:800;color:var(--amber);">DEPOT ADMINISTRATOR (EDIT / DELETE / DEPOTS)</div>
+                <div class="mono" style="font-size:13px;">admin / WeldAdmin@2026</div>
+              </div>
+              <span>Use ↗</span>
+            </button>
+            <button type="button" class="demo-btn" data-quick-user="storekeeper" data-quick-pass="Store@2026">
+              <div>
+                <div style="font-size:11px;font-weight:800;color:var(--amber);">STOREKEEPER</div>
+                <div class="mono" style="font-size:13px;">storekeeper / Store@2026</div>
+              </div>
+              <span>Use ↗</span>
+            </button>
+          </div>
         </div>
+
+        <div class="card">
+          <div class="nav-tabs" style="margin-bottom:14px;">
+            <button type="button" class="nav-tab active" id="authTabSignIn" style="flex:1;justify-content:center;">Sign In</button>
+            <button type="button" class="nav-tab" id="authTabSignUp" style="flex:1;justify-content:center;">Create Operator</button>
+          </div>
+
+          <div id="authError" class="alert alert-error hidden"></div>
+
+          <form id="signInForm">
+            <div class="field">
+              <label>Username or Email</label>
+              <input class="input" id="loginUser" placeholder="operator1 or admin" required />
+            </div>
+            <div class="field">
+              <label>Password</label>
+              <input class="input" type="password" id="loginPass" placeholder="••••••••" required />
+            </div>
+            <button type="submit" class="btn btn-primary" id="signInBtn" style="width:100%;">Sign In to Firebase</button>
+          </form>
+
+          <form id="signUpForm" class="hidden">
+            <div class="field">
+              <label>Full Name *</label>
+              <input class="input" id="regFullName" placeholder="e.g. Amit Verma" required />
+            </div>
+            <div class="field">
+              <label>Depot / Business Name</label>
+              <input class="input" id="regBusiness" placeholder="WeldStock Distributors" />
+            </div>
+            <div class="field">
+              <label>Username *</label>
+              <input class="input" id="regUsername" placeholder="amitverma" required />
+            </div>
+            <div class="field">
+              <label>Password *</label>
+              <input class="input" type="password" id="regPassword" placeholder="Minimum 6 chars" required />
+            </div>
+            <button type="submit" class="btn btn-primary" id="signUpBtn" style="width:100%;">Register Operator Account</button>
+          </form>
+        </div>
+      </div>
+
+      <div id="downloadsAuthHost"></div>
+    </section>
+
+    <!-- Authenticated App Workspace -->
+    <section id="appSection" class="hidden" style="display:grid;gap:16px;">
+      <nav class="nav-tabs">
+        <button type="button" class="nav-tab active" data-tab="catalog" id="tabCatalog">Catalog</button>
+        <button type="button" class="nav-tab" data-tab="cart" id="tabCart">Cart</button>
+        <button type="button" class="nav-tab" data-tab="ledger" id="tabLedger">Ledger</button>
+        <button type="button" class="nav-tab" data-tab="downloads" id="tabDownloads">Mobile Apps &amp; Status</button>
+      </nav>
+
+      <!-- Catalog View -->
+      <div id="viewCatalog" style="display:grid;gap:14px;">
+        <div class="depot-strip">
+          <div>
+            <div id="activeDepotTitle" style="font-size:15px;font-weight:800;">Active Depot</div>
+            <div id="activeDepotLoc" style="font-size:12px;color:rgba(255,255,255,0.75);"></div>
+          </div>
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div id="depotChips" class="depot-chips"></div>
+            <button type="button" id="btnAddDepot" class="btn btn-amber btn-sm hidden">+ New Depot</button>
+          </div>
+        </div>
+
+        <div class="grid-kpis">
+          <div class="kpi-card">
+            <span class="kpi-label" id="kpiSkusLbl">Active SKUs</span>
+            <span class="kpi-value" id="kpiSkus">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label" id="kpiUnitsLbl">Depot Units</span>
+            <span class="kpi-value" id="kpiUnits">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label" id="kpiLowLbl">Low / Zero Stock</span>
+            <span class="kpi-value" id="kpiLow" style="color:var(--amber-deep);">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label" id="kpiTxnsLbl">Total Txns</span>
+            <span class="kpi-value" id="kpiTxns" style="color:var(--emerald);">0</span>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search-wrap">
+            <input id="searchInput" class="input" type="search" placeholder="Search electrodes, wires, SKU, or brand..." />
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="btnRefreshAll" class="btn btn-outline">↻ Refresh</button>
+            <button type="button" id="btnAddProduct" class="btn btn-primary">+ Add Product</button>
+          </div>
+        </div>
+
+        <div id="categoryGrid" class="cat-grid"></div>
+        <div id="productGrid" class="product-grid"></div>
+      </div>
+
+      <!-- Cart View -->
+      <div id="viewCart" class="hidden">
+        <div id="cartContainer"></div>
+      </div>
+
+      <!-- Ledger View -->
+      <div id="viewLedger" class="hidden" style="display:grid;gap:14px;">
+        <div class="card toolbar">
+          <h3 style="font-size:17px;">Transaction Ledger</h3>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <select id="ledgerDepotFilter" class="select" style="width:auto;">
+              <option value="">All Depots</option>
+            </select>
+            <select id="ledgerTypeFilter" class="select" style="width:auto;">
+              <option value="">All Types (ADD + SELL)</option>
+              <option value="ADD">ADD (Stock-In)</option>
+              <option value="SELL">SELL (Dispatch)</option>
+            </select>
+          </div>
+        </div>
+        <div id="ledgerList" style="display:grid;gap:10px;"></div>
+      </div>
+
+      <!-- Downloads & Cloud Status View -->
+      <div id="viewDownloads" class="hidden">
+        <div id="downloadsAppHost"></div>
       </div>
     </section>
 
-    <div class="grid-2">
-      <!-- Live Render Backend Health Widget -->
-      <section class="card">
-        <div class="card-header">
-          <h2>Live Cloud Backend Status</h2>
-          <span id="healthPill" class="pill warming">
-            <span class="dot"></span>
-            <span id="healthPillText">Checking...</span>
-          </span>
-        </div>
-        <p style="font-size: 12px; color: var(--slate-600);">
-          Hosted on <strong>Render Free Tier (Singapore)</strong>. If sleeping after 15 minutes of inactivity, the first
-          <code>/api/v1/health</code> wake-up ping may take 25–50 seconds.
-        </p>
-        <div class="kv-list">
-          <div class="kv-row">
-            <span class="kv-label">Endpoint</span>
-            <span class="kv-val mono">https://weldstock-backend.onrender.com</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Database Engine</span>
-            <span id="dbEngine" class="kv-val">Pending...</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Catalog &amp; Ledger</span>
-            <span id="countsVal" class="kv-val">Pending...</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Response Latency</span>
-            <span id="latencyVal" class="kv-val">—</span>
-          </div>
-        </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <span id="healthNote" style="font-size:12px; color:var(--slate-600);">Pinging /api/v1/health...</span>
-          <button class="btn-sm" type="button" onclick="checkBackendHealth()">Re-Check Health</button>
-        </div>
-      </section>
-
-      <!-- APK Integrity & Checksum Card -->
-      <section class="card">
-        <div class="card-header">
-          <h2>APK Verification &amp; Build Info</h2>
-          <span class="pill online"><span class="dot"></span> QA Signed Debug</span>
-        </div>
-        <div class="kv-list">
-          <div class="kv-row">
-            <span class="kv-label">APK Artifact</span>
-            <span class="kv-val mono">weldstock-inventory-testing.apk</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Exact Size</span>
-            <span class="kv-val">12,577,208 bytes (11.99 MB)</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Pre-Configured API</span>
-            <span class="kv-val mono">weldstock-backend.onrender.com</span>
-          </div>
-        </div>
-        <div>
-          <div style="font-size:11px; font-weight:700; color:var(--slate-600); margin-bottom:6px;">
-            SHA-256 CHECKSUM
-          </div>
-          <div class="checksum-box">
-            <span id="shaText">1330abbc8967738504f953613be5ecf75dd8bf13a7bcf56418b899fd6ea2591a</span>
-            <button class="btn-sm" type="button" onclick="copyText('shaText', this)">Copy</button>
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <div class="grid-2">
-      <!-- Demo Credentials -->
-      <section class="card">
-        <div class="card-header">
-          <h2>QA Test Credentials</h2>
-          <span style="font-size:12px; color:var(--slate-600);">Pre-seeded in Neon PostgreSQL</span>
-        </div>
-        <div class="cred-card">
-          <div>
-            <div class="cred-role">Depot Operator (Standard)</div>
-            <div class="mono"><strong>operator1</strong> / <span id="opPass">WeldStock@2026</span></div>
-          </div>
-          <button class="btn-sm" type="button" onclick="copyLiteral('operator1 / WeldStock@2026', this)">Copy</button>
-        </div>
-        <div class="cred-card">
-          <div>
-            <div class="cred-role">Depot Administrator</div>
-            <div class="mono"><strong>admin</strong> / <span>WeldAdmin@2026</span></div>
-          </div>
-          <button class="btn-sm" type="button" onclick="copyLiteral('admin / WeldAdmin@2026', this)">Copy</button>
-        </div>
-        <div class="cred-card">
-          <div>
-            <div class="cred-role">Storekeeper Account</div>
-            <div class="mono"><strong>storekeeper</strong> / <span>Store@2026</span></div>
-          </div>
-          <button class="btn-sm" type="button" onclick="copyLiteral('storekeeper / Store@2026', this)">Copy</button>
-        </div>
-      </section>
-
-      <!-- Installation & Walkthrough Guide -->
-      <section class="card">
-        <div class="card-header">
-          <h2>Installation &amp; Testing Guide</h2>
-        </div>
-        <ol class="steps">
-          <li>Tap <strong>Download Testing APK</strong> above on your Android 8.0+ phone (or transfer via USB/ADB).</li>
-          <li>Allow <strong>Install unknown apps</strong> for your browser/file manager when prompted by Android.</li>
-          <li>Launch <strong>WeldStock Inventory</strong>. Wait for the top pill to turn green (<strong>Cloud API Online</strong>) or tap it to verify Render wake-up.</li>
-          <li>Sign in as <strong>Admin (admin)</strong> to create/edit/delete products or add new depots, or use <strong>operator1</strong> for everyday depot stock-in &amp; dispatch.</li>
-          <li>Use the top <strong>Active Depot</strong> bar to switch warehouses (<em>Thane Main</em>, <em>Bhiwandi</em>, <em>Navi Mumbai</em>). Every SKU begins at clean <strong>0</strong> stock; stage <strong>+ ADD</strong> or <strong>- SELL</strong> items with mandatory <strong>Bill No.</strong> &amp; <strong>Challan No.</strong> and verify history in <strong>Ledger</strong>.</li>
-        </ol>
-      </section>
-    </div>
-
-    <footer class="footer">
-      WeldStock Inventory QA Distribution •
-      <a href="https://github.com/pushpendrarait/weldstock-inventory" target="_blank" rel="noopener">GitHub Repository</a>
-      •
-      <a href="https://weldstock-backend.onrender.com/api/v1/health" target="_blank" rel="noopener">API Health JSON</a>
+    <footer style="text-align:center;font-size:12px;color:var(--slate-400);padding-top:10px;">
+      WeldStock Inventory • 100% Firebase Spark (Auth + Cloud Firestore + Hosting) •
+      <a href="https://github.com/pushpendrarait/weldstock-inventory" target="_blank" rel="noopener" style="color:var(--emerald);font-weight:700;text-decoration:none;">GitHub Repository</a>
     </footer>
+  </main>
+
+  <div id="stickyCart" class="sticky-cart add hidden">
+    <div id="stickySummary" style="font-weight:800;font-size:14px;"></div>
+    <button type="button" class="btn btn-amber btn-sm" id="stickyReviewBtn">Review Cart &amp; Checkout →</button>
   </div>
 
-  <script>
-    const HEALTH_URL = "https://weldstock-backend.onrender.com/api/v1/health";
+  <div id="modalRoot" class="hidden"></div>
 
-    async function checkBackendHealth() {
-      const pill = document.getElementById("healthPill");
-      const pillText = document.getElementById("healthPillText");
-      const dbEngine = document.getElementById("dbEngine");
-      const countsVal = document.getElementById("countsVal");
-      const latencyVal = document.getElementById("latencyVal");
-      const healthNote = document.getElementById("healthNote");
-
-      pill.className = "pill warming";
-      pillText.textContent = "Waking / Checking...";
-      healthNote.textContent = "Pinging Render backend (cold start can take up to 50s)...";
-
-      const started = performance.now();
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 60000);
-
-      try {
-        const res = await fetch(HEALTH_URL, { signal: controller.signal, cache: "no-store" });
-        clearTimeout(timeoutId);
-        const elapsed = Math.round(performance.now() - started);
-        const body = await res.json();
-        const data = body.data || body;
-
-        if (res.ok && data.status === "UP" && data.dbConnected) {
-          pill.className = "pill online";
-          pillText.textContent = "Online & Healthy";
-          dbEngine.textContent = `${data.database || "Neon PostgreSQL"} (Connected)`;
-          countsVal.textContent = `${data.depotsCount ?? 3} Depots • ${data.categoriesCount} Categories • ${data.productsCount} SKUs • ${data.transactionsCount} Txns`;
-          latencyVal.textContent = `${elapsed} ms`;
-          healthNote.textContent = `Verified at ${new Date().toLocaleTimeString()}`;
-        } else {
-          pill.className = "pill error";
-          pillText.textContent = "Degraded";
-          dbEngine.textContent = data.database || "Unavailable";
-          latencyVal.textContent = `${elapsed} ms`;
-          healthNote.textContent = body.message || `HTTP ${res.status}`;
-        }
-      } catch (err) {
-        clearTimeout(timeoutId);
-        pill.className = "pill warming";
-        pillText.textContent = "Sleeping / Timeout";
-        healthNote.textContent = "Backend may still be cold-starting on Render Free Tier. Tap Re-Check Health.";
-      }
-    }
-
-    function copyText(elId, btn) {
-      copyLiteral(document.getElementById(elId).textContent.trim(), btn);
-    }
-
-    function copyLiteral(val, btn) {
-      navigator.clipboard.writeText(val).then(() => {
-        const prev = btn.textContent;
-        btn.textContent = "Copied!";
-        setTimeout(() => { btn.textContent = prev; }, 1400);
-      });
-    }
-
-    checkBackendHealth();
-  </script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

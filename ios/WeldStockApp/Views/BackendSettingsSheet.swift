@@ -10,6 +10,7 @@ struct BackendSettingsSheet: View {
 
     var body: some View {
         let normalized = WeldApiClient.normalizeBaseUrl(inputUrl)
+        let isFirebasePreset = normalized == WeldApiClient.firebaseSparkUrl
         let isRenderPreset = normalized == WeldApiClient.renderProdUrl
         let isSimulatorPreset = normalized == WeldApiClient.simulatorLocalUrl
 
@@ -17,7 +18,7 @@ struct BackendSettingsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Java 21 Render Middleware + Neon PostgreSQL")
+                        Text("Firebase Spark (Default) or Legacy Render Fallback")
                             .font(.system(size: 12))
                             .foregroundColor(.slate600)
                     }
@@ -37,7 +38,7 @@ struct BackendSettingsSheet: View {
                                 .foregroundColor(isConnected ? .brandEmeraldDark : .instamartOrange)
                         }
 
-                        Text("Service: \(health?.service ?? "weldstock-backend") | DB: \(health?.database ?? "Pending")")
+                        Text("Service: \(health?.service ?? "firebase-weldstock-pushp") | DB: \(health?.database ?? "Pending")")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(.slate600)
 
@@ -65,21 +66,25 @@ struct BackendSettingsSheet: View {
                         .foregroundColor(.slate600)
 
                     HStack(spacing: 8) {
-                        presetButton(label: "Render Cloud", selected: isRenderPreset) {
+                        presetButton(label: "Firebase Spark", selected: isFirebasePreset) {
+                            inputUrl = WeldApiClient.firebaseSparkUrl
+                            statusBanner = nil
+                        }
+                        presetButton(label: "Render Fallback", selected: isRenderPreset) {
                             inputUrl = WeldApiClient.renderProdUrl
                             statusBanner = nil
                         }
-                        presetButton(label: "Local Simulator", selected: isSimulatorPreset) {
+                        presetButton(label: "Simulator", selected: isSimulatorPreset) {
                             inputUrl = WeldApiClient.simulatorLocalUrl
                             statusBanner = nil
                         }
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Backend Base URL")
+                        Text("Cloud Mode / Base URL")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundColor(.slate600)
-                        TextField(WeldApiClient.renderProdUrl, text: $inputUrl)
+                        TextField(WeldApiClient.firebaseSparkUrl, text: $inputUrl)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled(true)
@@ -157,9 +162,9 @@ struct BackendSettingsSheet: View {
     }
 
     private func healthHeadline(isChecking: Bool, isConnected: Bool, health: HealthStatus?) -> String {
-        if isChecking { return "Pinging /api/v1/health..." }
-        if isConnected { return "API Online • \(health?.latencyMs ?? 0)ms" }
-        return "Backend Unreachable / Sleeping"
+        if isChecking { return "Checking Cloud health..." }
+        if isConnected { return "Cloud Online • \(health?.latencyMs ?? 0)ms" }
+        return "Cloud Unreachable / Retrying"
     }
 
     @ViewBuilder
@@ -200,20 +205,24 @@ struct BackendSettingsSheet: View {
 
     private func pingAndSave() {
         let clean = WeldApiClient.normalizeBaseUrl(inputUrl)
-        guard !clean.isEmpty, clean.lowercased().hasPrefix("http://") || clean.lowercased().hasPrefix("https://") else {
-            statusBanner = "Enter a valid http:// or https:// base URL"
+        let lower = clean.lowercased()
+        guard !clean.isEmpty,
+              lower.hasPrefix("firebase://") || lower.hasPrefix("http://") || lower.hasPrefix("https://") else {
+            statusBanner = "Enter firebase://weldstock-pushp or a valid http(s):// URL"
             return
         }
         inputUrl = clean
         isChecking = true
-        statusBanner = "Pinging \(clean)/api/v1/health..."
+        statusBanner = lower.hasPrefix("firebase://")
+            ? "Pinging Cloud Firestore (\(clean))..."
+            : "Pinging \(clean)/api/v1/health..."
         Task {
             let res = await appStore.updateBackendUrl(clean)
             isChecking = false
             if let res, res.isOnline {
                 statusBanner = "Connected (\(res.database)) in \(res.latencyMs)ms"
             } else {
-                statusBanner = "Saved URL, but /api/v1/health did not respond yet."
+                statusBanner = "Saved endpoint, but health check did not respond yet."
             }
         }
     }

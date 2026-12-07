@@ -33,7 +33,9 @@ data class UserProfile(
     val fullName: String,
     val businessName: String? = null,
     val role: String = "ROLE_OPERATOR",
-    val jwtToken: String? = null
+    val jwtToken: String? = null,
+    val refreshToken: String? = null,
+    val tokenExpiresAtMs: Long = 0L
 ) {
     val isAdmin: Boolean
         get() = role.contains("ADMIN", ignoreCase = true)

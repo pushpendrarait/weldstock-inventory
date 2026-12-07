@@ -11,18 +11,20 @@ class SessionPreferences(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun saveBackendUrl(url: String) {
-        val clean = WeldApiClient.normalizeBaseUrl(url).ifEmpty { WeldApiClient.RENDER_PROD_URL }
-        prefs.edit().putString(KEY_BACKEND_URL, clean).apply()
+        val clean = WeldApiClient.normalizeBaseUrl(url).ifEmpty { WeldApiClient.FIREBASE_SPARK_URL }
+        prefs.edit().putString(KEY_BACKEND_URL_V2, clean).apply()
     }
 
     fun getBackendUrl(): String {
-        val saved = prefs.getString(KEY_BACKEND_URL, null)
-        return WeldApiClient.normalizeBaseUrl(saved).ifEmpty { WeldApiClient.RENDER_PROD_URL }
+        val saved = prefs.getString(KEY_BACKEND_URL_V2, null)
+        return WeldApiClient.normalizeBaseUrl(saved).ifEmpty { WeldApiClient.FIREBASE_SPARK_URL }
     }
 
     fun saveSession(user: UserProfile) {
         prefs.edit()
             .putString(KEY_JWT_TOKEN, user.jwtToken)
+            .putString(KEY_REFRESH_TOKEN, user.refreshToken)
+            .putLong(KEY_TOKEN_EXPIRES_AT, user.tokenExpiresAtMs)
             .putString(KEY_UID, user.uid)
             .putString(KEY_USERNAME, user.username)
             .putString(KEY_FULL_NAME, user.fullName)
@@ -40,13 +42,17 @@ class SessionPreferences(context: Context) {
             fullName = prefs.getString(KEY_FULL_NAME, username) ?: username,
             businessName = prefs.getString(KEY_BUSINESS_NAME, null)?.takeIf { it.isNotBlank() },
             role = prefs.getString(KEY_ROLE, "ROLE_OPERATOR") ?: "ROLE_OPERATOR",
-            jwtToken = token
+            jwtToken = token,
+            refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() },
+            tokenExpiresAtMs = prefs.getLong(KEY_TOKEN_EXPIRES_AT, 0L)
         )
     }
 
     fun clearSession() {
         prefs.edit()
             .remove(KEY_JWT_TOKEN)
+            .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_TOKEN_EXPIRES_AT)
             .remove(KEY_UID)
             .remove(KEY_USERNAME)
             .remove(KEY_FULL_NAME)
@@ -70,9 +76,11 @@ class SessionPreferences(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "weldstock_inventory_prefs"
-        private const val KEY_BACKEND_URL = "backend_url"
+        private const val KEY_BACKEND_URL_V2 = "backend_url_v2_firebase"
         private const val KEY_SELECTED_DEPOT_ID = "selected_depot_id"
         private const val KEY_JWT_TOKEN = "jwt_token"
+        private const val KEY_REFRESH_TOKEN = "refresh_token"
+        private const val KEY_TOKEN_EXPIRES_AT = "token_expires_at"
         private const val KEY_UID = "user_uid"
         private const val KEY_USERNAME = "user_username"
         private const val KEY_FULL_NAME = "user_full_name"

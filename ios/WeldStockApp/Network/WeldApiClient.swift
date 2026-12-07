@@ -1,6 +1,7 @@
 import Foundation
 
 final class WeldApiClient: @unchecked Sendable {
+    static let firebaseSparkUrl = "firebase://weldstock-pushp"
     static let renderProdUrl = "https://weldstock-backend.onrender.com"
     static let simulatorLocalUrl = "http://localhost:8080"
     static let requestTimeoutSeconds: TimeInterval = 60
@@ -13,6 +14,7 @@ final class WeldApiClient: @unchecked Sendable {
     private let session: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
+    let firestoreClient = FirestoreRestClient()
 
     var baseUrl: String {
         get {
@@ -29,6 +31,10 @@ final class WeldApiClient: @unchecked Sendable {
         }
     }
 
+    var isFirebaseMode: Bool {
+        baseUrl.lowercased().hasPrefix("firebase://")
+    }
+
     var authToken: String? {
         get {
             lock.lock()
@@ -39,6 +45,7 @@ final class WeldApiClient: @unchecked Sendable {
             lock.lock()
             _authToken = newValue
             lock.unlock()
+            firestoreClient.authToken = newValue
         }
     }
 
@@ -52,12 +59,24 @@ final class WeldApiClient: @unchecked Sendable {
             lock.lock()
             _activeUserId = newValue
             lock.unlock()
+            firestoreClient.activeUserId = newValue
         }
     }
 
-    init(baseUrl: String = WeldApiClient.renderProdUrl, session: URLSession? = nil) {
+    var onSessionUpdated: (@Sendable (UserProfile, String) -> Void)? {
+        get { firestoreClient.onSessionUpdated }
+        set { firestoreClient.onSessionUpdated = newValue }
+    }
+
+    func restoreSession(user: UserProfile, token: String) {
+        authToken = token
+        activeUserId = user.uid
+        firestoreClient.restoreSession(user: user, token: token)
+    }
+
+    init(baseUrl: String = WeldApiClient.firebaseSparkUrl, session: URLSession? = nil) {
         let normalized = Self.normalizeBaseUrl(baseUrl)
-        self._baseUrl = normalized.isEmpty ? Self.renderProdUrl : normalized
+        self._baseUrl = normalized.isEmpty ? Self.firebaseSparkUrl : normalized
 
         if let provided = session {
             self.session = provided
@@ -94,6 +113,7 @@ final class WeldApiClient: @unchecked Sendable {
         _authToken = nil
         _activeUserId = nil
         lock.unlock()
+        firestoreClient.clearAuth()
     }
 
     // MARK: - Health Endpoint
@@ -101,6 +121,9 @@ final class WeldApiClient: @unchecked Sendable {
     func checkHealth(customUrl: String? = nil) async -> HealthStatus? {
         let targetBase = Self.normalizeBaseUrl(customUrl ?? baseUrl)
         guard !targetBase.isEmpty else { return nil }
+        if targetBase.lowercased().hasPrefix("firebase://") {
+            return await firestoreClient.checkHealth()
+        }
         guard let url = buildURL(path: "/api/v1/health", baseOverride: targetBase) else { return nil }
 
         var request = URLRequest(url: url)
@@ -142,6 +165,12 @@ final class WeldApiClient: @unchecked Sendable {
     }
 
     func login(username: String, password: String) async throws -> AuthResult {
+        if isFirebaseMode {
+            let result = try await firestoreClient.login(username: username, password: password)
+            authToken = result.token
+            activeUserId = result.user.uid
+            return result
+        }
         let body = try encoder.encode(
             LoginPayload(
                 username: username.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -158,6 +187,17 @@ final class WeldApiClient: @unchecked Sendable {
         username: String,
         password: String
     ) async throws -> AuthResult {
+        if isFirebaseMode {
+            let result = try await firestoreClient.register(
+                fullName: fullName,
+                businessName: businessName,
+                username: username,
+                password: password
+            )
+            authToken = result.token
+            activeUserId = result.user.uid
+            return result
+        }
         let cleanBusiness = businessName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = try encoder.encode(
             RegisterPayload(
@@ -176,6 +216,9 @@ final class WeldApiClient: @unchecked Sendable {
     }
 
     func fetchMe() async throws -> UserProfile {
+        if isFirebaseMode {
+            return try await firestoreClient.fetchMe()
+        }
         let data = try await performRequest(path: "/api/v1/auth/me", method: "GET")
         if let envelope = try? decoder.decode(ApiResponse<UserProfile>.self, from: data),
            let profile = envelope.data {
@@ -197,11 +240,17 @@ final class WeldApiClient: @unchecked Sendable {
     }
 
     func fetchDepots() async throws -> [Depot] {
+        if isFirebaseMode {
+            return try await firestoreClient.fetchDepots()
+        }
         let data = try await performRequest(path: "/api/v1/depots", method: "GET")
         return try decodeArray(Depot.self, from: data)
     }
 
     func createDepot(name: String, code: String? = nil, location: String? = nil) async throws -> Depot {
+        if isFirebaseMode {
+            return try await firestoreClient.createDepot(name: name, code: code, location: location)
+        }
         let cleanCode = code?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanLocation = location?.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = try encoder.encode(
@@ -218,6 +267,9 @@ final class WeldApiClient: @unchecked Sendable {
     // MARK: - Categories & Products APIs
 
     func fetchCategories(query: String? = nil, depotId: String? = nil) async throws -> [Category] {
+        if isFirebaseMode {
+            return try await firestoreClient.fetchCategories(query: query, depotId: depotId)
+        }
         var items: [URLQueryItem] = []
         if let q = query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
             items.append(URLQueryItem(name: "q", value: q))
@@ -235,6 +287,14 @@ final class WeldApiClient: @unchecked Sendable {
         lowStockOnly: Bool = false,
         depotId: String? = nil
     ) async throws -> [Product] {
+        if isFirebaseMode {
+            return try await firestoreClient.fetchProducts(
+                categoryId: categoryId,
+                query: query,
+                lowStockOnly: lowStockOnly,
+                depotId: depotId
+            )
+        }
         var items: [URLQueryItem] = []
         if let cid = categoryId?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty {
             items.append(URLQueryItem(name: "categoryId", value: cid))
@@ -281,6 +341,22 @@ final class WeldApiClient: @unchecked Sendable {
         imageData: Data? = nil,
         imageContentType: String = "image/jpeg"
     ) async throws -> Product {
+        if isFirebaseMode {
+            return try await firestoreClient.createProduct(
+                categoryId: categoryId,
+                newCategoryName: newCategoryName,
+                name: name,
+                brand: brand,
+                sizeSpec: sizeSpec,
+                sku: sku,
+                unit: unit,
+                openingStock: openingStock,
+                minStockAlert: minStockAlert,
+                depotId: depotId,
+                imageData: imageData,
+                imageContentType: imageContentType
+            )
+        }
         let cleanNewCat = nonBlank(newCategoryName)
         let cleanCatId = cleanNewCat == nil ? nonBlank(categoryId) : nil
         let cleanUnit = nonBlank(unit) ?? "Boxes"
@@ -337,6 +413,24 @@ final class WeldApiClient: @unchecked Sendable {
         imageContentType: String = "image/jpeg",
         removeImage: Bool = false
     ) async throws -> Product {
+        if isFirebaseMode {
+            return try await firestoreClient.updateProduct(
+                productId: productId,
+                categoryId: categoryId,
+                newCategoryName: newCategoryName,
+                name: name,
+                brand: brand,
+                sizeSpec: sizeSpec,
+                sku: sku,
+                unit: unit,
+                depotId: depotId,
+                stockQuantity: stockQuantity,
+                minStockAlert: minStockAlert,
+                imageData: imageData,
+                imageContentType: imageContentType,
+                removeImage: removeImage
+            )
+        }
         let cleanNewCat = nonBlank(newCategoryName)
         let cleanCatId = cleanNewCat == nil ? nonBlank(categoryId) : nil
         let cleanUnit = nonBlank(unit) ?? "Boxes"
@@ -368,6 +462,9 @@ final class WeldApiClient: @unchecked Sendable {
     }
 
     func deleteProduct(productId: String) async throws -> Bool {
+        if isFirebaseMode {
+            return try await firestoreClient.deleteProduct(productId: productId)
+        }
         let encodedId = encodePathComponent(productId)
         let data = try await performRequest(path: "/api/v1/products/\(encodedId)", method: "DELETE")
         if let result = try? decodeObject(DeleteProductResult.self, from: data) {
@@ -377,6 +474,9 @@ final class WeldApiClient: @unchecked Sendable {
     }
 
     func fetchProductImage(productId: String) async -> Data? {
+        if isFirebaseMode {
+            return await firestoreClient.fetchProductImage(productId: productId)
+        }
         let encodedId = encodePathComponent(productId)
         guard let url = buildURL(path: "/api/v1/products/\(encodedId)/image") else { return nil }
 
@@ -424,6 +524,16 @@ final class WeldApiClient: @unchecked Sendable {
         items: [CartItem],
         depotId: String? = nil
     ) async throws -> TransactionRecord {
+        if isFirebaseMode {
+            return try await firestoreClient.submitTransaction(
+                txnType: txnType,
+                billNumber: billNumber,
+                challanNumber: challanNumber,
+                comment: comment,
+                items: items,
+                depotId: depotId
+            )
+        }
         let payload = CreateTransactionPayload(
             txnType: txnType.apiValue,
             billNumber: billNumber.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -443,6 +553,14 @@ final class WeldApiClient: @unchecked Sendable {
         depotId: String? = nil,
         limit: Int = 50
     ) async throws -> [TransactionRecord] {
+        if isFirebaseMode {
+            return try await firestoreClient.fetchTransactions(
+                typeFilter: typeFilter,
+                query: query,
+                depotId: depotId,
+                limit: limit
+            )
+        }
         var items: [URLQueryItem] = [
             URLQueryItem(name: "limit", value: String(limit))
         ]

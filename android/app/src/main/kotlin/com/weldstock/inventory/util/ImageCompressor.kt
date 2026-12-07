@@ -25,7 +25,7 @@ object ImageCompressor {
 
     private const val MAX_EDGE_PX = 800
     private const val INITIAL_QUALITY = 75
-    private const val MAX_TARGET_BYTES = 450_000
+    private const val MAX_TARGET_BYTES = 400_000
 
     suspend fun compressUriToJpeg(
         context: Context,

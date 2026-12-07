@@ -1,4 +1,13 @@
 {
+  "auth": {
+    "providers": {
+      "emailPassword": true
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
   "hosting": {
     "public": "hosting",
     "ignore": [
@@ -11,7 +20,7 @@
     "redirects": [
       {
         "source": "/downloads/weldstock-inventory-testing.apk",
-        "destination": "https://github.com/pushpendrarait/weldstock-inventory/releases/download/v1.1.0-qa/weldstock-inventory-testing.apk",
+        "destination": "https://github.com/pushpendrarait/weldstock-inventory/releases/download/v1.2.0-qa/weldstock-inventory-testing.apk",
         "type": 302
       }
     ],

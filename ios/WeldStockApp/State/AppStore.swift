@@ -5,7 +5,7 @@ import UIKit
 @MainActor
 final class AppStore: ObservableObject {
     private enum StorageKeys {
-        static let backendUrl = "weldstock_backend_url"
+        static let backendUrl = "weldstock_backend_url_v2_firebase"
         static let selectedDepotId = "weldstock_selected_depot_id"
         static let jwtToken = "weldstock_jwt_token"
         static let userProfile = "weldstock_user_profile"
@@ -44,7 +44,7 @@ final class AppStore: ObservableObject {
     ) {
         self.defaults = defaults
         let savedUrl = WeldApiClient.normalizeBaseUrl(defaults.string(forKey: StorageKeys.backendUrl))
-        let initialUrl = savedUrl.isEmpty ? WeldApiClient.renderProdUrl : savedUrl
+        let initialUrl = savedUrl.isEmpty ? WeldApiClient.firebaseSparkUrl : savedUrl
         self.apiClient = apiClient ?? WeldApiClient(baseUrl: initialUrl)
         self.cartManager = cartManager
         self.backendUrl = self.apiClient.baseUrl
@@ -54,9 +54,16 @@ final class AppStore: ObservableObject {
            !token.isEmpty,
            let userData = defaults.data(forKey: StorageKeys.userProfile),
            let savedUser = try? JSONDecoder().decode(UserProfile.self, from: userData) {
-            self.apiClient.authToken = token
-            self.apiClient.activeUserId = savedUser.uid
+            self.apiClient.restoreSession(user: savedUser, token: token)
             self.currentUser = savedUser
+        }
+
+        self.apiClient.onSessionUpdated = { [weak self] refreshedUser, freshToken in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.persistSession(user: refreshedUser, token: freshToken)
+                self.currentUser = refreshedUser
+            }
         }
     }
 
@@ -68,8 +75,19 @@ final class AppStore: ObservableObject {
         guard currentUser != nil else { return }
         do {
             let freshProfile = try await apiClient.fetchMe()
-            persistSession(user: freshProfile, token: apiClient.authToken)
-            currentUser = freshProfile
+            let merged = UserProfile(
+                uid: freshProfile.uid,
+                username: freshProfile.username,
+                fullName: freshProfile.fullName,
+                businessName: freshProfile.businessName,
+                role: freshProfile.role,
+                refreshToken: freshProfile.refreshToken ?? currentUser?.refreshToken,
+                tokenExpiresAtMs: freshProfile.tokenExpiresAtMs > 0
+                    ? freshProfile.tokenExpiresAtMs
+                    : (currentUser?.tokenExpiresAtMs ?? 0)
+            )
+            persistSession(user: merged, token: apiClient.authToken)
+            currentUser = merged
             await refreshCatalog()
             await refreshLedger()
         } catch let apiErr as WeldApiError where apiErr.isUnauthorized {
@@ -547,7 +565,7 @@ final class AppStore: ObservableObject {
         _ image: UIImage,
         maxEdge: CGFloat = 800,
         initialQuality: CGFloat = 0.78,
-        maxBytes: Int = 450_000
+        maxBytes: Int = 400_000
     ) -> (data: Data, width: Int, height: Int)? {
         let originalSize = image.size
         guard originalSize.width > 0, originalSize.height > 0 else { return nil }

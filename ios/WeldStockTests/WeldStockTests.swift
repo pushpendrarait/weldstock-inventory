@@ -380,4 +380,45 @@ final class WeldStockTests: XCTestCase {
         XCTAssertTrue(manager.state.isEmpty)
         XCTAssertNil(manager.state.mode)
     }
+
+    func testFirebaseModeDefaultsAndFirestoreCodecRoundTrip() throws {
+        let defaultClient = WeldApiClient()
+        XCTAssertEqual(defaultClient.baseUrl, WeldApiClient.firebaseSparkUrl)
+        XCTAssertTrue(defaultClient.isFirebaseMode)
+
+        let renderClient = WeldApiClient(baseUrl: WeldApiClient.renderProdUrl)
+        XCTAssertFalse(renderClient.isFirebaseMode)
+
+        XCTAssertEqual(FirestoreRestClient.usernameToEmail(" Admin "), "admin@weldstock.app")
+        XCTAssertEqual(FirestoreRestClient.usernameToEmail("User@Custom.in"), "user@custom.in")
+        XCTAssertEqual(FirestoreRestClient.emailToUsername("operator1@weldstock.app"), "operator1")
+
+        let encoded = FirestoreField.encodeFields([
+            "name": .string("Mangalam 6013"),
+            "stockQuantity": .int(25),
+            "active": .bool(true),
+            "comment": .null,
+            "items": .array([
+                .map([
+                    "productId": .string("prod_1"),
+                    "quantity": .int(5)
+                ])
+            ])
+        ])
+        let jsonData = try JSONSerialization.data(withJSONObject: [
+            "name": "projects/weldstock-pushp/databases/(default)/documents/transactions/txn_1",
+            "fields": encoded,
+            "updateTime": "2026-12-07T06:00:00Z"
+        ])
+        let parsedObj = try XCTUnwrap(JSONSerialization.jsonObject(with: jsonData) as? [String: Any])
+        let decoded = FirestoreValue.decodeDocument(parsedObj)
+
+        XCTAssertEqual(decoded.docId, "txn_1")
+        XCTAssertEqual(decoded.fields["name"]?.stringValue, "Mangalam 6013")
+        XCTAssertEqual(decoded.fields["stockQuantity"]?.intValue, 25)
+        XCTAssertEqual(decoded.fields["active"]?.boolValue, true)
+        XCTAssertEqual(decoded.fields["comment"], .null)
+        XCTAssertEqual(decoded.fields["items"]?.arrayValue?.first?.mapValue?["productId"]?.stringValue, "prod_1")
+        XCTAssertEqual(decoded.fields["items"]?.arrayValue?.first?.mapValue?["quantity"]?.intValue, 5)
+    }
 }

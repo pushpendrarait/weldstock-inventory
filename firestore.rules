@@ -1,0 +1,116 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hasUserProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserRole() {
+      return hasUserProfile()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'ROLE_OPERATOR';
+    }
+
+    function isAdmin() {
+      return currentUserRole() == 'ROLE_ADMIN';
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'ROLE_OPERATOR';
+      allow update: if isAdmin() || (
+        signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.uid == resource.data.uid
+      );
+      allow delete: if false;
+    }
+
+    match /depots/{depotId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2;
+      allow update, delete: if isAdmin();
+    }
+
+    match /products/{productId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.categoryId is string
+        && request.resource.data.minStockAlert is int
+        && request.resource.data.minStockAlert >= 0;
+      allow update: if isAdmin() || (
+        signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalGlobalStock', 'hasImage', 'updatedAt'])
+        && request.resource.data.totalGlobalStock is int
+        && request.resource.data.totalGlobalStock >= 0
+        && request.resource.data.hasImage is bool
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /depot_inventory/{inventoryId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.resource.data.depotId is string
+        && request.resource.data.productId is string
+        && request.resource.data.stockQuantity is int
+        && request.resource.data.stockQuantity >= 0;
+      allow delete: if isAdmin();
+    }
+
+    match /product_images/{productId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.resource.data.imageBase64 is string
+        && request.resource.data.sizeBytes is int
+        && request.resource.data.sizeBytes > 0
+        && request.resource.data.sizeBytes <= 650000;
+      allow delete: if isAdmin();
+    }
+
+    match /transactions/{txnId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.txnType in ['ADD', 'SELL']
+        && request.resource.data.billNumber is string
+        && request.resource.data.billNumber.size() > 0
+        && request.resource.data.challanNumber is string
+        && request.resource.data.challanNumber.size() > 0
+        && request.resource.data.totalItems is int
+        && request.resource.data.totalItems > 0
+        && request.resource.data.totalUnits is int
+        && request.resource.data.totalUnits > 0
+        && request.resource.data.createdByUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+
+    match /system/{docId} {
+      allow read: if docId == 'status';
+      allow create, update: if signedIn() && docId == 'status';
+      allow delete: if false;
+    }
+  }
+}

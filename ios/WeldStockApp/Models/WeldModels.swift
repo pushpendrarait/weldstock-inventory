@@ -174,6 +174,8 @@ struct UserProfile: Codable, Equatable, Sendable {
     let fullName: String
     let businessName: String?
     let role: String
+    let refreshToken: String?
+    let tokenExpiresAtMs: Int64
 
     var isAdmin: Bool {
         role.localizedCaseInsensitiveContains("ADMIN")
@@ -184,17 +186,21 @@ struct UserProfile: Codable, Equatable, Sendable {
         username: String,
         fullName: String,
         businessName: String? = nil,
-        role: String = "ROLE_OPERATOR"
+        role: String = "ROLE_OPERATOR",
+        refreshToken: String? = nil,
+        tokenExpiresAtMs: Int64 = 0
     ) {
         self.uid = uid
         self.username = username
         self.fullName = fullName
         self.businessName = businessName
         self.role = role
+        self.refreshToken = refreshToken
+        self.tokenExpiresAtMs = tokenExpiresAtMs
     }
 
     enum CodingKeys: String, CodingKey {
-        case uid, id, username, fullName, businessName, role
+        case uid, id, username, fullName, businessName, role, refreshToken, tokenExpiresAtMs
     }
 
     init(from decoder: Decoder) throws {
@@ -205,6 +211,8 @@ struct UserProfile: Codable, Equatable, Sendable {
         fullName = c.decodeNonBlankString(forKey: .fullName) ?? uname
         businessName = c.decodeNonBlankString(forKey: .businessName)
         role = c.decodeNonBlankString(forKey: .role) ?? "ROLE_OPERATOR"
+        refreshToken = c.decodeNonBlankString(forKey: .refreshToken)
+        tokenExpiresAtMs = (try? c.decodeIfPresent(Int64.self, forKey: .tokenExpiresAtMs)) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -214,6 +222,10 @@ struct UserProfile: Codable, Equatable, Sendable {
         try c.encode(fullName, forKey: .fullName)
         try c.encodeIfPresent(businessName, forKey: .businessName)
         try c.encode(role, forKey: .role)
+        try c.encodeIfPresent(refreshToken, forKey: .refreshToken)
+        if tokenExpiresAtMs > 0 {
+            try c.encode(tokenExpiresAtMs, forKey: .tokenExpiresAtMs)
+        }
     }
 }
 

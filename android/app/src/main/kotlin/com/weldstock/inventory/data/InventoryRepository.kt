@@ -10,10 +10,17 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class InventoryRepository(
     private val prefs: SessionPreferences? = null,
-    val apiClient: WeldApiClient = WeldApiClient(prefs?.getBackendUrl() ?: WeldApiClient.RENDER_PROD_URL),
+    val apiClient: WeldApiClient = WeldApiClient(prefs?.getBackendUrl() ?: WeldApiClient.FIREBASE_SPARK_URL),
     val cartManager: CartStateManager = CartStateManager()
 ) {
     val imageCache = ProductImageCache(apiClient)
+
+    init {
+        apiClient.onSessionUpdated = { refreshed ->
+            prefs?.saveSession(refreshed)
+            _currentUser.value = refreshed
+        }
+    }
 
     private val _backendUrl = MutableStateFlow(apiClient.baseUrl)
     val backendUrl: StateFlow<String> = _backendUrl.asStateFlow()
@@ -60,8 +67,7 @@ class InventoryRepository(
 
         val savedUser = prefs?.loadSession()
         if (savedUser != null && !savedUser.jwtToken.isNullOrBlank()) {
-            apiClient.authToken = savedUser.jwtToken
-            apiClient.activeUserId = savedUser.uid
+            apiClient.restoreSession(savedUser)
             _currentUser.value = savedUser
         }
 
@@ -70,7 +76,17 @@ class InventoryRepository(
         if (_currentUser.value != null) {
             val meResult = apiClient.fetchMe()
             if (meResult.isSuccess) {
-                val fresh = meResult.getOrThrow().copy(jwtToken = apiClient.authToken)
+                val prev = _currentUser.value
+                val fresh = meResult.getOrThrow().copy(
+                    jwtToken = apiClient.authToken,
+                    refreshToken = meResult.getOrThrow().refreshToken ?: prev?.refreshToken,
+                    tokenExpiresAtMs = if (meResult.getOrThrow().tokenExpiresAtMs > 0L) {
+                        meResult.getOrThrow().tokenExpiresAtMs
+                    } else {
+                        prev?.tokenExpiresAtMs ?: 0L
+                    }
+                )
+                apiClient.restoreSession(fresh)
                 _currentUser.value = fresh
                 prefs?.saveSession(fresh)
             } else {

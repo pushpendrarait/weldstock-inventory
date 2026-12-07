@@ -45,6 +45,7 @@ fun BackendSettingsDialog(
     }
 
     val normalized = WeldApiClient.normalizeBaseUrl(inputUrl)
+    val isFirebasePreset = normalized == WeldApiClient.FIREBASE_SPARK_URL
     val isRenderPreset = normalized == WeldApiClient.RENDER_PROD_URL
     val isEmulatorPreset = normalized == WeldApiClient.EMULATOR_LOCAL_URL
 
@@ -73,13 +74,13 @@ fun BackendSettingsDialog(
                 ) {
                     Column {
                         Text(
-                            text = "Backend Server Settings",
+                            text = "Cloud Backend Settings",
                             color = Slate900,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Java 21 Render Middleware + Neon PostgreSQL",
+                            text = "Firebase Spark (Default) or Legacy Render Fallback",
                             color = Slate600,
                             fontSize = 12.sp
                         )
@@ -116,9 +117,9 @@ fun BackendSettingsDialog(
                             )
                             Text(
                                 text = when {
-                                    isChecking -> "Pinging /api/v1/health..."
-                                    isConnected -> "API Online • ${healthStatus?.latencyMs ?: 0}ms"
-                                    else -> "Backend Unreachable / Sleeping"
+                                    isChecking -> "Checking Cloud health..."
+                                    isConnected -> "Cloud Online • ${healthStatus?.latencyMs ?: 0}ms"
+                                    else -> "Cloud Unreachable / Retrying"
                                 },
                                 color = if (isConnected) BrandEmeraldDark else InstamartOrange,
                                 fontSize = 13.sp,
@@ -126,7 +127,7 @@ fun BackendSettingsDialog(
                             )
                         }
                         Text(
-                            text = "Service: ${healthStatus?.service ?: "weldstock-inventory-api"} | DB: ${healthStatus?.database ?: "Pending"}",
+                            text = "Service: ${healthStatus?.service ?: "firebase-weldstock-pushp"} | DB: ${healthStatus?.database ?: "Pending"}",
                             color = Slate600,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
@@ -146,13 +147,19 @@ fun BackendSettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PresetButton(
-                        label = "Render Cloud",
+                        label = "Firebase Spark",
+                        selected = isFirebasePreset,
+                        onClick = { inputUrl = WeldApiClient.FIREBASE_SPARK_URL },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PresetButton(
+                        label = "Render Fallback",
                         selected = isRenderPreset,
                         onClick = { inputUrl = WeldApiClient.RENDER_PROD_URL },
                         modifier = Modifier.weight(1f)
                     )
                     PresetButton(
-                        label = "Emulator (10.0.2.2)",
+                        label = "Emulator",
                         selected = isEmulatorPreset,
                         onClick = { inputUrl = WeldApiClient.EMULATOR_LOCAL_URL },
                         modifier = Modifier.weight(1f)
@@ -165,8 +172,8 @@ fun BackendSettingsDialog(
                         inputUrl = it
                         statusBanner = null
                     },
-                    label = { Text("Backend Base URL") },
-                    placeholder = { Text(WeldApiClient.RENDER_PROD_URL) },
+                    label = { Text("Cloud Mode / Base URL") },
+                    placeholder = { Text(WeldApiClient.FIREBASE_SPARK_URL) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -201,14 +208,18 @@ fun BackendSettingsDialog(
                             }
                             inputUrl = clean
                             isChecking = true
-                            statusBanner = "Pinging $clean/api/v1/health..."
+                            statusBanner = if (clean.startsWith("firebase://", true)) {
+                                "Pinging Cloud Firestore ($clean)..."
+                            } else {
+                                "Pinging $clean/api/v1/health..."
+                            }
                             scope.launch {
                                 val res = repository.updateBackendUrl(clean)
                                 isChecking = false
                                 statusBanner = if (res?.isOnline == true) {
                                     "Connected (${res.database}) in ${res.latencyMs}ms"
                                 } else {
-                                    "Saved URL, but /api/v1/health did not respond yet."
+                                    "Saved endpoint, but health check did not respond yet."
                                 }
                             }
                         },

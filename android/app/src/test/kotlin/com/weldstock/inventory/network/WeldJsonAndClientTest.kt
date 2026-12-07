@@ -243,4 +243,49 @@ class WeldJsonAndClientTest {
         assertEquals(150, apiEx.requestedQty)
         assertEquals(120, apiEx.availableQty)
     }
+
+    @Test
+    fun testFirebaseModeDefaultsAndFirestoreValueCodec() {
+        val defaultClient = WeldApiClient()
+        assertEquals(WeldApiClient.FIREBASE_SPARK_URL, defaultClient.baseUrl)
+        assertTrue(defaultClient.isFirebaseMode)
+
+        val renderClient = WeldApiClient(WeldApiClient.RENDER_PROD_URL)
+        assertFalse(renderClient.isFirebaseMode)
+
+        assertEquals("admin@weldstock.app", FirestoreRestClient.usernameToEmail(" Admin "))
+        assertEquals("user@custom.in", FirestoreRestClient.usernameToEmail("User@Custom.in"))
+        assertEquals("operator1", FirestoreRestClient.emailToUsername("operator1@weldstock.app"))
+
+        val payload = mapOf(
+            "name" to "Mangalam 6013",
+            "stockQuantity" to 25,
+            "active" to true,
+            "comment" to null,
+            "items" to listOf(
+                mapOf("productId" to "prod_1", "quantity" to 5)
+            )
+        )
+        val encodedJson = WeldJson.encode(mapOf("fields" to FirestoreRestClient.encodeFsFields(payload)))
+        val parsedRoot = WeldJson.parseObject(encodedJson)
+        val decodedDoc = FirestoreRestClient.decodeFsDocument(
+            mapOf(
+                "name" to "projects/weldstock-pushp/databases/(default)/documents/transactions/txn_1",
+                "fields" to parsedRoot["fields"],
+                "updateTime" to "2026-12-07T06:00:00Z"
+            )
+        )
+
+        assertEquals("txn_1", decodedDoc.docId)
+        assertEquals("Mangalam 6013", decodedDoc.fields["name"])
+        assertEquals(25L, decodedDoc.fields["stockQuantity"])
+        assertEquals(true, decodedDoc.fields["active"])
+        assertNull(decodedDoc.fields["comment"])
+
+        @Suppress("UNCHECKED_CAST")
+        val items = decodedDoc.fields["items"] as List<Map<String, Any?>>
+        assertEquals(1, items.size)
+        assertEquals("prod_1", items.first()["productId"])
+        assertEquals(5L, items.first()["quantity"])
+    }
 }
