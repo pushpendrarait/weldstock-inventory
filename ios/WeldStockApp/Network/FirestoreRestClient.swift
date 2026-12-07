@@ -326,9 +326,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             refreshToken: rToken,
             expMs: expMs
         )
-        lock.lock()
-        _activeUser = profile
-        lock.unlock()
+        setActiveUser(profile)
         return AuthResult(token: idToken, expiresInSeconds: expSec, user: profile)
     }
 
@@ -413,9 +411,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             refreshToken: rToken,
             tokenExpiresAtMs: expMs
         )
-        lock.lock()
-        _activeUser = profile
-        lock.unlock()
+        setActiveUser(profile)
         return AuthResult(token: idToken, expiresInSeconds: expSec, user: profile)
     }
 
@@ -429,9 +425,7 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
         let snap = currentSessionTokens()
         let profile = mapUserProfile(doc.fields, uid: uid, refreshToken: snap.refreshToken, expMs: snap.expMs)
-        lock.lock()
-        _activeUser = profile
-        lock.unlock()
+        setActiveUser(profile)
         return profile
     }
 
@@ -721,7 +715,7 @@ final class FirestoreRestClient: @unchecked Sendable {
 
         let now = nowMs()
         let prodId = "prod_\(String(now, radix: 36))_\(UUID().uuidString.prefix(4).lowercased())"
-        let cleanSku = sku?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
+        let cleanSku = nonBlank(sku)
             ?? "WS-\(String(now, radix: 36).uppercased().suffix(6))"
         let skuLower = cleanSku.lowercased()
 
@@ -744,9 +738,9 @@ final class FirestoreRestClient: @unchecked Sendable {
         let opening = max(0, openingStock)
         let alert = max(0, minStockAlert)
         let hasImg = (imageData?.isEmpty == false)
-        let cleanUnit = unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Boxes" : unit.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanBrand = brand?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
-        let cleanSpec = sizeSpec?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
+        let cleanUnit = nonBlank(unit) ?? "Boxes"
+        let cleanBrand = nonBlank(brand)
+        let cleanSpec = nonBlank(sizeSpec)
 
         var writes: [[String: Any]] = []
         writes.append(buildUpdateWrite(
@@ -882,10 +876,10 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
 
         let resolvedCat: Category
-        if let newCat = newCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines), !newCat.isEmpty {
+        if let newCat = nonBlank(newCategoryName) {
             resolvedCat = try await ensureCategory(name: newCat, token: token)
         } else {
-            let cid = categoryId?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
+            let cid = nonBlank(categoryId)
                 ?? prodDoc.fields["categoryId"]?.stringValue ?? ""
             let cDoc = try await getDocOrNull(relativePath: "categories/\(cid)", token: token)
             resolvedCat = Category(
@@ -895,13 +889,13 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
 
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanSku = sku?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
+        let cleanSku = nonBlank(sku)
             ?? (prodDoc.fields["sku"]?.nonBlankString ?? "SKU-\(productId)")
         let skuLower = cleanSku.lowercased()
-        let cleanUnit = unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Boxes" : unit.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUnit = nonBlank(unit) ?? "Boxes"
         let alert = max(0, minStockAlert)
-        let cleanBrand = brand?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
-        let cleanSpec = sizeSpec?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
+        let cleanBrand = nonBlank(brand)
+        let cleanSpec = nonBlank(sizeSpec)
         let now = nowMs()
 
         let depots = try await listCollection("depots", token: token)
@@ -1079,7 +1073,7 @@ final class FirestoreRestClient: @unchecked Sendable {
         })?.fields["name"]?.nonBlankString ?? "Thane Main Depot"
 
         let sortedItems = items.sorted { $0.product.productId < $1.product.productId }
-        let cleanComment = comment?.trimmingCharacters(in: .whitespacesAndNewlines).flatMap { $0.isEmpty ? nil : $0 }
+        let cleanComment = nonBlank(comment)
 
         for attempt in 0...1 {
             do {
@@ -1380,6 +1374,45 @@ final class FirestoreRestClient: @unchecked Sendable {
         lock.unlock()
     }
 
+    private func setActiveUser(_ profile: UserProfile) {
+        lock.lock()
+        _activeUser = profile
+        lock.unlock()
+    }
+
+    private func completeTokenRefresh(
+        idToken: String,
+        refreshToken: String,
+        expMs: Int64
+    ) -> (UserProfile?, (@Sendable (UserProfile, String) -> Void)?) {
+        lock.lock()
+        defer { lock.unlock() }
+        _authToken = idToken
+        _refreshToken = refreshToken
+        _tokenExpiresAtMs = expMs
+        var updatedUser: UserProfile?
+        if let prev = _activeUser {
+            let nextProfile = UserProfile(
+                uid: prev.uid,
+                username: prev.username,
+                fullName: prev.fullName,
+                businessName: prev.businessName,
+                role: prev.role,
+                refreshToken: refreshToken,
+                tokenExpiresAtMs: expMs
+            )
+            _activeUser = nextProfile
+            updatedUser = nextProfile
+        }
+        return (updatedUser, _onSessionUpdated)
+    }
+
+    private func nonBlank(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private func ensureFreshToken() async throws -> String {
         let snap = currentSessionTokens()
         if let rToken = snap.refreshToken,
@@ -1413,27 +1446,11 @@ final class FirestoreRestClient: @unchecked Sendable {
         let expSec = (root["expires_in"] as? String).flatMap(Int64.init) ?? 3600
         let expMs = nowMs() + expSec * 1000
 
-        var updatedUser: UserProfile?
-        var callback: (@Sendable (UserProfile, String) -> Void)?
-        lock.lock()
-        _authToken = newId
-        _refreshToken = nextRefresh
-        _tokenExpiresAtMs = expMs
-        if let prev = _activeUser {
-            let nextProfile = UserProfile(
-                uid: prev.uid,
-                username: prev.username,
-                fullName: prev.fullName,
-                businessName: prev.businessName,
-                role: prev.role,
-                refreshToken: nextRefresh,
-                tokenExpiresAtMs: expMs
-            )
-            _activeUser = nextProfile
-            updatedUser = nextProfile
-        }
-        callback = _onSessionUpdated
-        lock.unlock()
+        let (updatedUser, callback) = completeTokenRefresh(
+            idToken: newId,
+            refreshToken: nextRefresh,
+            expMs: expMs
+        )
 
         if let updatedUser, let callback {
             callback(updatedUser, newId)
