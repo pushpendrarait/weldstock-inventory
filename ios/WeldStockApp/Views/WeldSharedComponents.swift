@@ -55,10 +55,26 @@ struct ProductThumbnailView: View {
     }
 }
 
+func sanitizeDecimalText(_ raw: String, maxLength: Int = 10) -> String {
+    var out = ""
+    var seenDot = false
+    for ch in raw {
+        if ch.isNumber {
+            out.append(ch)
+        } else if ch == "." && !seenDot {
+            seenDot = true
+            if out.isEmpty { out.append("0") }
+            out.append(".")
+        }
+        if out.count >= maxLength { break }
+    }
+    return String(out.prefix(maxLength))
+}
+
 struct CategoryTileView: View {
     let category: Category
     let skuCount: Int
-    let totalUnits: Int
+    let totalUnits: Double
     let lowStockCount: Int
     let onTap: () -> Void
 
@@ -111,7 +127,7 @@ struct CategoryTileView: View {
 
                     Spacer(minLength: 4)
 
-                    Text("\(totalUnits) units")
+                    Text("\(formatQty(totalUnits)) units")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(accent)
                 }
@@ -150,7 +166,7 @@ struct StickyCartBar: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                         let itemWord = cartState.distinctItemCount == 1 ? "item" : "items"
-                        Text("\(cartState.distinctItemCount) \(itemWord) • \(cartState.totalUnits) units")
+                        Text("\(cartState.distinctItemCount) \(itemWord) • \(formatQty(cartState.totalUnits)) units")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(.cardWhite)
                     }
@@ -186,21 +202,21 @@ struct QuantityDialogTarget: Identifiable, Equatable {
     var id: String { "\(product.productId)_\(mode.rawValue)" }
     let product: Product
     let mode: CartMode
-    let initialQty: Int
+    let initialQty: Double
 }
 
 struct QuantityInputSheet: View {
     @Environment(\.dismiss) private var dismiss
     let target: QuantityDialogTarget
-    let onConfirm: (Int) -> Void
+    let onConfirm: (Double) -> Void
 
     @State private var qtyText: String
     @State private var validationError: String?
 
-    init(target: QuantityDialogTarget, onConfirm: @escaping (Int) -> Void) {
+    init(target: QuantityDialogTarget, onConfirm: @escaping (Double) -> Void) {
         self.target = target
         self.onConfirm = onConfirm
-        _qtyText = State(initialValue: String(max(1, target.initialQty)))
+        _qtyText = State(initialValue: target.initialQty > 0 ? formatQty(target.initialQty) : "1")
     }
 
     var body: some View {
@@ -215,7 +231,7 @@ struct QuantityInputSheet: View {
                     Text(target.product.name)
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(.slate900)
-                    Text("Available Stock: \(target.product.stockQuantity) \(target.product.unit)")
+                    Text("Available Stock: \(formatQty(target.product.stockQuantity)) \(target.product.unit)")
                         .font(.system(size: 13))
                         .foregroundColor(.slate600)
                 }
@@ -225,7 +241,7 @@ struct QuantityInputSheet: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.slate600)
                     TextField("Enter quantity", text: $qtyText)
-                        .keyboardType(.numberPad)
+                        .keyboardType(.decimalPad)
                         .font(.system(size: 18, weight: .bold))
                         .padding(12)
                         .background(Color.surfaceMuted)
@@ -235,7 +251,7 @@ struct QuantityInputSheet: View {
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .onChange(of: qtyText) { newVal in
-                            let filtered = String(newVal.filter(\.isNumber).prefix(5))
+                            let filtered = sanitizeDecimalText(newVal, maxLength: 10)
                             if filtered != newVal { qtyText = filtered }
                             validationError = nil
                         }
@@ -288,12 +304,13 @@ struct QuantityInputSheet: View {
                     .buttonStyle(.plain)
 
                     Button {
-                        guard let parsed = Int(qtyText), parsed > 0 else {
-                            validationError = "Enter a valid quantity (1 or more)"
+                        guard let rawParsed = Double(qtyText), rawParsed > 0 else {
+                            validationError = "Enter a valid positive quantity"
                             return
                         }
-                        if target.mode == .sell && parsed > target.product.stockQuantity {
-                            validationError = "Exceeds available stock (\(target.product.stockQuantity) \(target.product.unit))"
+                        let parsed = roundQty(rawParsed)
+                        if target.mode == .sell && parsed > target.product.stockQuantity + 1e-6 {
+                            validationError = "Exceeds available stock (\(formatQty(target.product.stockQuantity)) \(target.product.unit))"
                             return
                         }
                         onConfirm(parsed)

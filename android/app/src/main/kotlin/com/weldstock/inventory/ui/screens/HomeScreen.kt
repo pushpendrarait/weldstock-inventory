@@ -50,7 +50,7 @@ fun HomeScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
-    val totalUnits = remember(products) { products.sumOf { it.stockQuantity } }
+    val totalUnits = remember(products) { com.weldstock.inventory.model.roundQty(products.sumOf { it.stockQuantity }) }
     val lowStockCount = remember(products) { products.count { it.isLowStock } }
 
     val categoryById = remember(categories) { categories.associateBy { it.categoryId } }
@@ -208,7 +208,7 @@ fun HomeScreen(
                 )
                 KpiTile(
                     label = "Stock Units",
-                    value = "$totalUnits",
+                    value = com.weldstock.inventory.model.formatQty(totalUnits),
                     accent = Slate900,
                     modifier = Modifier.weight(1f)
                 )
@@ -358,7 +358,7 @@ fun HomeScreen(
                         pair.forEach { cat ->
                             val catProducts = productsByCategory[cat.categoryId].orEmpty()
                             val skuCount = if (catProducts.isNotEmpty()) catProducts.size else cat.productCount
-                            val catUnits = if (catProducts.isNotEmpty()) catProducts.sumOf { it.stockQuantity } else cat.totalUnits
+                            val catUnits = if (catProducts.isNotEmpty()) com.weldstock.inventory.model.roundQty(catProducts.sumOf { it.stockQuantity }) else cat.totalUnits
                             val catLow = if (catProducts.isNotEmpty()) catProducts.count { it.isLowStock } else cat.lowStockCount
 
                             CategoryTile(

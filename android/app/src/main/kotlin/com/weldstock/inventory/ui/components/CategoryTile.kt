@@ -17,13 +17,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weldstock.inventory.model.Category
+import com.weldstock.inventory.model.formatQty
 import com.weldstock.inventory.ui.theme.*
 
 @Composable
 fun CategoryTile(
     category: Category,
     skuCount: Int,
-    totalUnits: Int,
+    totalUnits: Double,
     lowStockCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -113,7 +114,7 @@ fun CategoryTile(
                 }
 
                 Text(
-                    text = "$totalUnits units",
+                    text = "${formatQty(totalUnits)} units",
                     color = accent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold

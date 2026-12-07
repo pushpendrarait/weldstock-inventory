@@ -58,8 +58,8 @@ struct AddEditProductSheet: View {
         _sizeSpec = State(initialValue: productToEdit?.sizeSpec ?? "")
         _sku = State(initialValue: productToEdit?.sku ?? "")
         _unit = State(initialValue: productToEdit?.unit ?? "Boxes")
-        _stockText = State(initialValue: String(productToEdit?.stockQuantity ?? 0))
-        _minAlertText = State(initialValue: String(productToEdit?.minStockAlert ?? 10))
+        _stockText = State(initialValue: formatQty(productToEdit?.stockQuantity ?? 0.0))
+        _minAlertText = State(initialValue: formatQty(productToEdit?.minStockAlert ?? 10.0))
     }
 
     private var isEditMode: Bool { productToEdit != nil }
@@ -379,7 +379,7 @@ struct AddEditProductSheet: View {
                 .font(.system(size: 12, weight: .bold))
                 .foregroundColor(.slate600)
             TextField("0", text: text)
-                .keyboardType(.numberPad)
+                .keyboardType(.decimalPad)
                 .padding(11)
                 .background(Color.surfaceMuted)
                 .overlay(
@@ -388,7 +388,7 @@ struct AddEditProductSheet: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .onChange(of: text.wrappedValue) { newVal in
-                    let filtered = String(newVal.filter(\.isNumber).prefix(maxDigits))
+                    let filtered = sanitizeDecimalText(newVal, maxLength: max(maxDigits, 10))
                     if filtered != newVal { text.wrappedValue = filtered }
                     formError = nil
                 }
@@ -427,8 +427,8 @@ struct AddEditProductSheet: View {
                         sizeSpec: sizeSpec,
                         sku: sku,
                         unit: unit,
-                        stockQuantity: Int(stockText) ?? 0,
-                        minStockAlert: Int(minAlertText) ?? 10,
+                        stockQuantity: roundQty(Double(stockText) ?? 0.0),
+                        minStockAlert: roundQty(Double(minAlertText) ?? 10.0),
                         imageData: compressedImageData,
                         removeImage: removeExistingImage && compressedImageData == nil
                     )
@@ -444,8 +444,8 @@ struct AddEditProductSheet: View {
                         sizeSpec: sizeSpec,
                         sku: sku,
                         unit: unit,
-                        openingStock: Int(stockText) ?? 0,
-                        minStockAlert: Int(minAlertText) ?? 10,
+                        openingStock: roundQty(Double(stockText) ?? 0.0),
+                        minStockAlert: roundQty(Double(minAlertText) ?? 10.0),
                         imageData: compressedImageData
                     )
                     isSaving = false

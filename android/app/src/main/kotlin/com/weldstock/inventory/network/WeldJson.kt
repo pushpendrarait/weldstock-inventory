@@ -264,6 +264,12 @@ internal fun Map<String, Any?>.lng(key: String, default: Long = 0L): Long = when
 
 internal fun Map<String, Any?>.intVal(key: String, default: Int = 0): Int = when (val v = this[key]) {
     is Number -> v.toInt()
-    is String -> v.toIntOrNull() ?: default
+    is String -> v.toIntOrNull() ?: v.toDoubleOrNull()?.toInt() ?: default
+    else -> default
+}
+
+internal fun Map<String, Any?>.dblVal(key: String, default: Double = 0.0): Double = when (val v = this[key]) {
+    is Number -> v.toDouble()
+    is String -> v.toDoubleOrNull() ?: default
     else -> default
 }

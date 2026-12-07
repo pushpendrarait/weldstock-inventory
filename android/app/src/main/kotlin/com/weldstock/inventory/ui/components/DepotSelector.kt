@@ -123,7 +123,7 @@ fun DepotSelectorBar(
                         )
                         if (selectedDepot != null) {
                             Text(
-                                text = "${selectedDepot.productCount} SKUs • ${selectedDepot.totalStock} units in depot",
+                                text = "${selectedDepot.productCount} SKUs • ${com.weldstock.inventory.model.formatQty(selectedDepot.totalStock)} units in depot",
                                 color = Slate600,
                                 fontSize = 11.sp,
                                 maxLines = 1,
@@ -268,7 +268,7 @@ fun DepotSelectorDialog(
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "${depot.productCount} SKUs • ${depot.totalStock} units in stock",
+                                        text = "${depot.productCount} SKUs • ${com.weldstock.inventory.model.formatQty(depot.totalStock)} units in stock",
                                         color = if (isSelected) BrandEmerald else Slate600,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold

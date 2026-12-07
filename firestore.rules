@@ -1,109 +1,182 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
       return request.auth != null;
     }
 
-    function hasUserProfile() {
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userExists() {
       return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
     function currentUserRole() {
-      return hasUserProfile()
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
-        : 'ROLE_OPERATOR';
+      return userExists() ? userDoc().data.get('role', 'ROLE_OPERATOR') : 'ROLE_OPERATOR';
+    }
+
+    function currentAccountId() {
+      return userExists() ? userDoc().data.get('accountId', '') : '';
     }
 
     function isAdmin() {
-      return currentUserRole() == 'ROLE_ADMIN';
+      return signedIn() && currentUserRole() == 'ROLE_ADMIN';
     }
 
-    match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if signedIn()
-        && request.auth.uid == uid
-        && request.resource.data.role == 'ROLE_OPERATOR';
-      allow update: if isAdmin() || (
-        signedIn()
-        && request.auth.uid == uid
-        && request.resource.data.role == resource.data.role
-        && request.resource.data.uid == resource.data.uid
+    function sameAccount(data) {
+      return signedIn()
+        && currentAccountId() != ''
+        && data.accountId is string
+        && data.accountId == currentAccountId();
+    }
+
+    function incomingSameAccount() {
+      return signedIn()
+        && currentAccountId() != ''
+        && request.resource.data.accountId is string
+        && request.resource.data.accountId == currentAccountId();
+    }
+
+    function isPositiveNum(val) {
+      return (val is int || val is float) && val > 0;
+    }
+
+    function isNonNegNum(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    match /accounts/{accountId} {
+      allow read: if signedIn() && (
+        currentAccountId() == accountId ||
+        accountId == ('acct_' + request.auth.uid)
       );
+      allow create: if signedIn()
+        && !exists(/databases/$(database)/documents/accounts/$(accountId))
+        && request.resource.data.accountId == accountId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && (
+          accountId == ('acct_' + request.auth.uid) ||
+          currentAccountId() == accountId
+        );
+      allow update: if isAdmin()
+        && currentAccountId() == accountId
+        && request.resource.data.accountId == accountId;
       allow delete: if false;
     }
 
+    match /users/{uid} {
+      allow read: if signedIn() && (
+        uid == request.auth.uid ||
+        (isAdmin() && sameAccount(resource.data))
+      );
+      allow create: if signedIn() && (
+        (
+          uid == request.auth.uid
+          && request.resource.data.role in ['ROLE_OPERATOR', 'ROLE_ADMIN']
+          && request.resource.data.uid == uid
+          && request.resource.data.accountId == ('acct_' + request.auth.uid)
+        ) ||
+        (
+          isAdmin()
+          && incomingSameAccount()
+          && request.resource.data.uid == uid
+          && request.resource.data.role in ['ROLE_OPERATOR', 'ROLE_ADMIN']
+        )
+      );
+      allow update: if signedIn() && (
+        (isAdmin() && sameAccount(resource.data) && incomingSameAccount()) ||
+        (
+          uid == request.auth.uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.accountId == resource.data.accountId
+        )
+      );
+      allow delete: if isAdmin() && sameAccount(resource.data) && uid != request.auth.uid;
+    }
+
     match /depots/{depotId} {
-      allow read: if signedIn();
-      allow create, update, delete: if isAdmin();
+      allow read: if sameAccount(resource.data);
+      allow create: if isAdmin() && incomingSameAccount();
+      allow update: if isAdmin() && sameAccount(resource.data) && incomingSameAccount();
+      allow delete: if isAdmin() && sameAccount(resource.data);
     }
 
     match /categories/{categoryId} {
-      allow read: if signedIn();
-      allow create: if signedIn()
+      allow read: if sameAccount(resource.data);
+      allow create: if incomingSameAccount()
         && request.resource.data.name is string
         && request.resource.data.name.size() >= 2;
-      allow update, delete: if isAdmin();
+      allow update, delete: if isAdmin() && sameAccount(resource.data);
     }
 
     match /products/{productId} {
-      allow read: if signedIn();
-      allow create: if signedIn()
+      allow read: if sameAccount(resource.data);
+      allow create: if incomingSameAccount()
         && request.resource.data.name is string
-        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() >= 1
         && request.resource.data.categoryId is string
-        && request.resource.data.minStockAlert is int
-        && request.resource.data.minStockAlert >= 0;
-      allow update: if isAdmin() || (
-        signedIn()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalGlobalStock', 'hasImage', 'updatedAt'])
-        && request.resource.data.totalGlobalStock is int
-        && request.resource.data.totalGlobalStock >= 0
-        && request.resource.data.hasImage is bool
+        && isNonNegNum(request.resource.data.minStockAlert)
+        && isNonNegNum(request.resource.data.totalGlobalStock);
+      allow update: if sameAccount(resource.data) && incomingSameAccount() && (
+        isAdmin() ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalGlobalStock', 'hasImage', 'updatedAt'])
+          && isNonNegNum(request.resource.data.totalGlobalStock)
+          && request.resource.data.hasImage is bool
+        )
       );
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && sameAccount(resource.data);
     }
 
     match /depot_inventory/{inventoryId} {
-      allow read: if signedIn();
-      allow create, update: if signedIn()
+      allow read: if sameAccount(resource.data);
+      allow create: if incomingSameAccount()
         && request.resource.data.depotId is string
         && request.resource.data.productId is string
-        && request.resource.data.stockQuantity is int
-        && request.resource.data.stockQuantity >= 0;
-      allow delete: if isAdmin();
+        && isNonNegNum(request.resource.data.stockQuantity);
+      allow update: if sameAccount(resource.data) && incomingSameAccount()
+        && request.resource.data.depotId is string
+        && request.resource.data.productId is string
+        && isNonNegNum(request.resource.data.stockQuantity);
+      allow delete: if isAdmin() && sameAccount(resource.data);
     }
 
     match /product_images/{productId} {
-      allow read: if signedIn();
-      allow create, update: if signedIn()
-        && request.resource.data.imageBase64 is string
+      allow read: if sameAccount(resource.data);
+      allow create: if incomingSameAccount()
         && request.resource.data.sizeBytes is int
         && request.resource.data.sizeBytes > 0
         && request.resource.data.sizeBytes <= 650000;
-      allow delete: if isAdmin();
+      allow update: if sameAccount(resource.data) && incomingSameAccount()
+        && request.resource.data.sizeBytes is int
+        && request.resource.data.sizeBytes > 0
+        && request.resource.data.sizeBytes <= 650000;
+      allow delete: if isAdmin() && sameAccount(resource.data);
     }
 
     match /transactions/{txnId} {
-      allow read: if signedIn();
-      allow create: if signedIn()
+      allow read: if sameAccount(resource.data);
+      allow create: if incomingSameAccount()
         && request.resource.data.txnType in ['ADD', 'SELL']
         && request.resource.data.billNumber is string
-        && request.resource.data.billNumber.size() > 0
+        && request.resource.data.billNumber.size() >= 1
         && request.resource.data.challanNumber is string
-        && request.resource.data.challanNumber.size() > 0
+        && request.resource.data.challanNumber.size() >= 1
+        && request.resource.data.depotId is string
         && request.resource.data.totalItems is int
         && request.resource.data.totalItems > 0
-        && request.resource.data.totalUnits is int
-        && request.resource.data.totalUnits > 0
+        && isPositiveNum(request.resource.data.totalUnits)
         && request.resource.data.createdByUid == request.auth.uid;
       allow update, delete: if false;
     }
 
     match /audit_logs/{logId} {
-      allow read: if isAdmin();
-      allow create: if signedIn();
+      allow read: if isAdmin() && sameAccount(resource.data);
+      allow create: if incomingSameAccount();
       allow update, delete: if false;
     }
 

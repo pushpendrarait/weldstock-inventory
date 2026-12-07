@@ -257,8 +257,8 @@ final class AppStore: ObservableObject {
         sizeSpec: String?,
         sku: String?,
         unit: String,
-        openingStock: Int,
-        minStockAlert: Int,
+        openingStock: Double,
+        minStockAlert: Double,
         imageData: Data?
     ) async throws -> Product {
         let activeDepotId = selectedDepot?.depotId
@@ -280,7 +280,7 @@ final class AppStore: ObservableObject {
             storeCachedImage(preview, productId: created.productId, updatedAt: created.updatedAt)
         }
         await refreshCatalog(depotIdOverride: activeDepotId)
-        if openingStock > 0 {
+        if openingStock > 0.0 {
             await refreshLedger()
         }
         return created
@@ -296,8 +296,8 @@ final class AppStore: ObservableObject {
         sizeSpec: String?,
         sku: String?,
         unit: String,
-        stockQuantity: Int?,
-        minStockAlert: Int,
+        stockQuantity: Double?,
+        minStockAlert: Double,
         imageData: Data?,
         removeImage: Bool
     ) async throws -> Product {
@@ -401,15 +401,15 @@ final class AppStore: ObservableObject {
 
     // MARK: - Cart Management (Single-Mode Invariant)
 
-    func handleAddOrSell(product: Product, mode: CartMode, delta: Int = 1) {
+    func handleAddOrSell(product: Product, mode: CartMode, delta: Double = 1.0) {
         if mode == .sell {
-            if product.stockQuantity <= 0 {
+            if product.stockQuantity <= 0.0 {
                 showToast("\(product.name) is out of stock")
                 return
             }
-            let currentInCart = (cartState.mode == .sell) ? cartState.quantityFor(product.productId) : 0
-            if currentInCart + delta > product.stockQuantity {
-                showToast("Max available stock is \(product.stockQuantity) \(product.unit)")
+            let currentInCart = (cartState.mode == .sell) ? cartState.quantityFor(product.productId) : 0.0
+            if currentInCart + delta > product.stockQuantity + 1e-6 {
+                showToast("Max available stock is \(formatQty(product.stockQuantity)) \(product.unit)")
                 return
             }
         }
@@ -417,31 +417,31 @@ final class AppStore: ObservableObject {
         let outcome = cartManager.addOrIncrement(product: product, targetMode: mode, delta: delta)
         cartState = cartManager.state
         if case let .updated(_, newQuantity) = outcome {
-            showToast("\(product.name): \(mode.symbol)\(newQuantity) \(product.unit) in cart")
+            showToast("\(product.name): \(mode.symbol)\(formatQty(newQuantity)) \(product.unit) in cart")
         }
     }
 
-    func handleExactQty(product: Product, mode: CartMode, quantity: Int) {
-        if mode == .sell && quantity > product.stockQuantity {
-            showToast("Max available stock is \(product.stockQuantity) \(product.unit)")
+    func handleExactQty(product: Product, mode: CartMode, quantity: Double) {
+        if mode == .sell && quantity > product.stockQuantity + 1e-6 {
+            showToast("Max available stock is \(formatQty(product.stockQuantity)) \(product.unit)")
             return
         }
         let outcome = cartManager.setExactQuantity(product: product, targetMode: mode, exactQuantity: quantity)
         cartState = cartManager.state
         if case let .updated(_, newQty) = outcome {
-            if newQty == 0 {
+            if newQty <= 0.0 {
                 showToast("Removed \(product.name) from cart")
             } else {
-                showToast("\(product.name) set to \(mode.symbol)\(newQty) \(product.unit)")
+                showToast("\(product.name) set to \(mode.symbol)\(formatQty(newQty)) \(product.unit)")
             }
         }
     }
 
-    func updateCartItemQuantity(productId: String, newQuantity: Int) {
+    func updateCartItemQuantity(productId: String, newQuantity: Double) {
         if let item = cartState.item(for: productId),
            cartState.mode == .sell,
-           newQuantity > item.product.stockQuantity {
-            showToast("Max available stock is \(item.product.stockQuantity) \(item.product.unit)")
+           newQuantity > item.product.stockQuantity + 1e-6 {
+            showToast("Max available stock is \(formatQty(item.product.stockQuantity)) \(item.product.unit)")
             return
         }
         cartManager.updateItemQuantity(productId: productId, newQuantity: newQuantity)
@@ -463,10 +463,10 @@ final class AppStore: ObservableObject {
 
     func confirmCartSwitch() {
         guard let pending = cartState.pendingSwitch else { return }
-        if pending.targetMode == .sell && pending.quantity > pending.product.stockQuantity {
+        if pending.targetMode == .sell && pending.quantity > pending.product.stockQuantity + 1e-6 {
             cartManager.dismissPendingSwitch()
             cartState = cartManager.state
-            showToast("\(pending.product.name) has only \(pending.product.stockQuantity) \(pending.product.unit) in stock")
+            showToast("\(pending.product.name) has only \(formatQty(pending.product.stockQuantity)) \(pending.product.unit) in stock")
             return
         }
         cartManager.confirmClearAndSwitch()

@@ -6,7 +6,7 @@ final class WeldStockTests: XCTestCase {
     private func sampleProduct(
         id: String = "prod_elec_mangalam_6013",
         name: String = "Mangalam 6013",
-        stock: Int = 120
+        stock: Double = 120.0
     ) -> Product {
         Product(
             productId: id,
@@ -391,17 +391,18 @@ final class WeldStockTests: XCTestCase {
 
         XCTAssertEqual(FirestoreRestClient.usernameToEmail(" Admin "), "admin@weldstock.app")
         XCTAssertEqual(FirestoreRestClient.usernameToEmail("User@Custom.in"), "user@custom.in")
-        XCTAssertEqual(FirestoreRestClient.emailToUsername("operator1@weldstock.app"), "operator1")
+        XCTAssertEqual(FirestoreRestClient.emailToUsername("devendra@weldstock.app"), "devendra")
 
         let encoded = FirestoreField.encodeFields([
-            "name": .string("Mangalam 6013"),
-            "stockQuantity": .int(25),
+            "name": .string("HIGH-TIDE E 6013 3.15MM"),
+            "accountId": .string("acct_salasar_enterprises"),
+            "stockQuantity": .num(139.62),
             "active": .bool(true),
             "comment": .null,
             "items": .array([
                 .map([
                     "productId": .string("prod_1"),
-                    "quantity": .int(5)
+                    "quantity": .num(5.5)
                 ])
             ])
         ])
@@ -414,11 +415,22 @@ final class WeldStockTests: XCTestCase {
         let decoded = FirestoreValue.decodeDocument(parsedObj)
 
         XCTAssertEqual(decoded.docId, "txn_1")
-        XCTAssertEqual(decoded.fields["name"]?.stringValue, "Mangalam 6013")
-        XCTAssertEqual(decoded.fields["stockQuantity"]?.intValue, 25)
+        XCTAssertEqual(decoded.fields["name"]?.stringValue, "HIGH-TIDE E 6013 3.15MM")
+        XCTAssertEqual(decoded.fields["accountId"]?.stringValue, "acct_salasar_enterprises")
+        XCTAssertEqual(decoded.fields["stockQuantity"]?.doubleValue ?? 0.0, 139.62, accuracy: 1e-6)
         XCTAssertEqual(decoded.fields["active"]?.boolValue, true)
         XCTAssertEqual(decoded.fields["comment"], .null)
         XCTAssertEqual(decoded.fields["items"]?.arrayValue?.first?.mapValue?["productId"]?.stringValue, "prod_1")
-        XCTAssertEqual(decoded.fields["items"]?.arrayValue?.first?.mapValue?["quantity"]?.intValue, 5)
+        XCTAssertEqual(decoded.fields["items"]?.arrayValue?.first?.mapValue?["quantity"]?.doubleValue ?? 0.0, 5.5, accuracy: 1e-6)
+    }
+
+    func testDecimalQuantitiesAndFormatQty() {
+        let manager = CartManager()
+        let highTide = sampleProduct(id: "prod_hightide", name: "HIGH-TIDE E 6013 3.15MM", stock: 139.62)
+        manager.setExactQuantity(product: highTide, targetMode: .sell, exactQuantity: 9.62)
+        XCTAssertEqual(manager.state.totalUnits, 9.62, accuracy: 1e-6)
+        XCTAssertTrue(manager.findStockViolations().isEmpty)
+        XCTAssertEqual(formatQty(139.62), "139.62")
+        XCTAssertEqual(formatQty(30975.0), "30975")
     }
 }

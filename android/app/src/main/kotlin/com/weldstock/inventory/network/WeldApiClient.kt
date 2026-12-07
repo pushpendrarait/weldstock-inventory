@@ -339,8 +339,8 @@ class WeldApiClient(
         sizeSpec: String? = null,
         sku: String? = null,
         unit: String = "Boxes",
-        openingStock: Int = 0,
-        minStockAlert: Int = 10,
+        openingStock: Double = 0.0,
+        minStockAlert: Double = 10.0,
         depotId: String? = null,
         imageBytes: ByteArray? = null,
         imageContentType: String = "image/jpeg"
@@ -355,8 +355,8 @@ class WeldApiClient(
             val payload = linkedMapOf<String, Any?>(
                 "name" to name.trim(),
                 "unit" to unit.trim().ifEmpty { "Boxes" },
-                "openingStock" to openingStock.coerceAtLeast(0),
-                "minStockAlert" to minStockAlert.coerceAtLeast(0)
+                "openingStock" to roundQty(openingStock).coerceAtLeast(0.0),
+                "minStockAlert" to roundQty(minStockAlert).coerceAtLeast(0.0)
             )
             if (!newCategoryName.isNullOrBlank()) {
                 payload["newCategoryName"] = newCategoryName.trim()
@@ -399,8 +399,8 @@ class WeldApiClient(
         sku: String? = null,
         unit: String = "Boxes",
         depotId: String? = null,
-        stockQuantity: Int? = null,
-        minStockAlert: Int = 10,
+        stockQuantity: Double? = null,
+        minStockAlert: Double = 10.0,
         imageBytes: ByteArray? = null,
         imageContentType: String = "image/jpeg",
         removeImage: Boolean = false
@@ -415,7 +415,7 @@ class WeldApiClient(
             val payload = linkedMapOf<String, Any?>(
                 "name" to name.trim(),
                 "unit" to unit.trim().ifEmpty { "Boxes" },
-                "minStockAlert" to minStockAlert.coerceAtLeast(0),
+                "minStockAlert" to roundQty(minStockAlert).coerceAtLeast(0.0),
                 "removeImage" to removeImage
             )
             if (!newCategoryName.isNullOrBlank()) {
@@ -425,7 +425,7 @@ class WeldApiClient(
             }
             depotId?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["depotId"] = it }
             if (stockQuantity != null) {
-                payload["stockQuantity"] = stockQuantity.coerceAtLeast(0)
+                payload["stockQuantity"] = roundQty(stockQuantity).coerceAtLeast(0.0)
             }
             payload["brand"] = brand?.trim()?.takeIf { it.isNotEmpty() }
             payload["sizeSpec"] = sizeSpec?.trim()?.takeIf { it.isNotEmpty() }
@@ -582,7 +582,7 @@ class WeldApiClient(
         typeFilter: CartMode? = null,
         query: String? = null,
         depotId: String? = null,
-        limit: Int = 50
+        limit: Int = 1000
     ): Result<List<TransactionRecord>> = withContext(Dispatchers.IO) {
         runCatching {
             if (isFirebaseMode) {
@@ -626,6 +626,7 @@ class WeldApiClient(
             username = username,
             fullName = map.str("fullName") ?: username,
             businessName = map.str("businessName")?.takeIf { it.isNotBlank() },
+            accountId = map.str("accountId")?.takeIf { it.isNotBlank() },
             role = map.str("role") ?: "ROLE_OPERATOR",
             jwtToken = token
         )
@@ -640,7 +641,7 @@ class WeldApiClient(
             defaultDepot = map.bool("defaultDepot", false),
             displayOrder = map.intVal("displayOrder", 0),
             productCount = map.intVal("productCount", 0),
-            totalStock = map.intVal("totalStock", 0),
+            totalStock = roundQty(map.dblVal("totalStock", 0.0)),
             lowStockCount = map.intVal("lowStockCount", 0)
         )
     }
@@ -655,14 +656,14 @@ class WeldApiClient(
             displayOrder = map.intVal("displayOrder", 0),
             productCount = map.intVal("productCount", 0),
             lowStockCount = map.intVal("lowStockCount", 0),
-            totalUnits = map.intVal("totalStock", map.intVal("totalUnits", 0))
+            totalUnits = roundQty(map.dblVal("totalStock", map.dblVal("totalUnits", 0.0)))
         )
     }
 
     internal fun parseProduct(map: Map<String, Any?>): Product {
-        val stock = map.intVal("stockQuantity", map.intVal("currentStock", 0))
-        val globalStock = map.intVal("totalGlobalStock", stock)
-        val minAlert = map.intVal("minStockAlert", map.intVal("lowStockThreshold", 10))
+        val stock = roundQty(map.dblVal("stockQuantity", map.dblVal("currentStock", 0.0)))
+        val globalStock = roundQty(map.dblVal("totalGlobalStock", stock))
+        val minAlert = roundQty(map.dblVal("minStockAlert", map.dblVal("lowStockThreshold", 10.0)))
         return Product(
             productId = map.str("productId") ?: map.str("id") ?: "",
             categoryId = map.str("categoryId") ?: "",
@@ -694,9 +695,9 @@ class WeldApiClient(
                 categoryName = itemMap.str("categoryName"),
                 sku = itemMap.str("sku"),
                 unit = itemMap.str("unit")?.takeIf { it.isNotBlank() } ?: "Boxes",
-                quantity = itemMap.intVal("quantity", 0),
-                stockBefore = itemMap.intVal("stockBefore", 0),
-                stockAfter = itemMap.intVal("stockAfter", 0)
+                quantity = roundQty(itemMap.dblVal("quantity", 0.0)),
+                stockBefore = roundQty(itemMap.dblVal("stockBefore", 0.0)),
+                stockAfter = roundQty(itemMap.dblVal("stockAfter", 0.0))
             )
         }
 
@@ -714,7 +715,7 @@ class WeldApiClient(
             depotId = map.str("depotId")?.takeIf { it.isNotBlank() },
             depotName = map.str("depotName")?.takeIf { it.isNotBlank() },
             totalItems = map.intVal("totalItems", lineItems.size),
-            totalUnits = map.intVal("totalUnits", map.intVal("totalQuantity", lineItems.sumOf { it.quantity })),
+            totalUnits = roundQty(map.dblVal("totalUnits", map.dblVal("totalQuantity", lineItems.sumOf { it.quantity }))),
             createdByUsername = map.str("createdByUsername") ?: "operator",
             createdAtMs = parseTimestampMs(rawCreatedAt),
             createdAtText = rawCreatedAt as? String,
@@ -735,8 +736,8 @@ class WeldApiClient(
                 message = message,
                 productId = details?.str("productId"),
                 productName = details?.str("productName"),
-                requestedQty = details?.get("requestedQty")?.let { (it as? Number)?.toInt() },
-                availableQty = details?.get("availableQty")?.let { (it as? Number)?.toInt() }
+                requestedQty = details?.get("requestedQty")?.let { (it as? Number)?.toDouble() },
+                availableQty = details?.get("availableQty")?.let { (it as? Number)?.toDouble() }
             )
         } catch (_: Exception) {
             WeldApiException(

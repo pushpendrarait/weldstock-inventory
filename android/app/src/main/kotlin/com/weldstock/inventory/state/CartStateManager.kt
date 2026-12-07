@@ -4,6 +4,7 @@ import com.weldstock.inventory.model.CartItem
 import com.weldstock.inventory.model.CartMode
 import com.weldstock.inventory.model.PendingCartSwitch
 import com.weldstock.inventory.model.Product
+import com.weldstock.inventory.model.roundQty
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,14 +16,14 @@ data class CartState(
 ) {
     val itemList: List<CartItem> get() = items.values.toList()
     val distinctItemCount: Int get() = items.size
-    val totalUnits: Int get() = items.values.sumOf { it.quantity }
+    val totalUnits: Double get() = roundQty(items.values.sumOf { it.quantity })
     val isEmpty: Boolean get() = items.isEmpty()
 
-    fun quantityFor(productId: String): Int = items[productId]?.quantity ?: 0
+    fun quantityFor(productId: String): Double = items[productId]?.quantity ?: 0.0
 }
 
 sealed interface AddToCartOutcome {
-    data class Updated(val mode: CartMode, val newQuantity: Int) : AddToCartOutcome
+    data class Updated(val mode: CartMode, val newQuantity: Double) : AddToCartOutcome
     data class ModeConflict(
         val currentMode: CartMode,
         val targetMode: CartMode,
@@ -42,9 +43,9 @@ class CartStateManager {
     fun addOrIncrement(
         product: Product,
         targetMode: CartMode,
-        delta: Int = 1
+        delta: Double = 1.0
     ): AddToCartOutcome {
-        val safeDelta = delta.coerceIn(1, 99_999)
+        val safeDelta = roundQty(delta).coerceIn(0.0001, 99_999.0)
         val current = _state.value
 
         if (current.items.isNotEmpty() && current.mode != null && current.mode != targetMode) {
@@ -58,8 +59,8 @@ class CartStateManager {
         }
 
         val updatedMap = LinkedHashMap(current.items)
-        val existingQty = updatedMap[product.productId]?.quantity ?: 0
-        val nextQty = (existingQty + safeDelta).coerceIn(1, 99_999)
+        val existingQty = updatedMap[product.productId]?.quantity ?: 0.0
+        val nextQty = roundQty(existingQty + safeDelta).coerceIn(0.0001, 99_999.0)
         updatedMap[product.productId] = CartItem(product = product, quantity = nextQty)
 
         _state.value = CartState(
@@ -73,18 +74,18 @@ class CartStateManager {
     fun setExactQuantity(
         product: Product,
         targetMode: CartMode,
-        exactQuantity: Int
+        exactQuantity: Double
     ): AddToCartOutcome {
         val current = _state.value
 
-        if (exactQuantity <= 0) {
+        if (exactQuantity <= 0.0) {
             if (current.mode == targetMode) {
                 removeItem(product.productId)
             }
-            return AddToCartOutcome.Updated(current.mode ?: targetMode, 0)
+            return AddToCartOutcome.Updated(current.mode ?: targetMode, 0.0)
         }
 
-        val clampedQty = exactQuantity.coerceIn(1, 99_999)
+        val clampedQty = roundQty(exactQuantity).coerceIn(0.0001, 99_999.0)
         if (current.items.isNotEmpty() && current.mode != null && current.mode != targetMode) {
             val pending = PendingCartSwitch(
                 product = product,
@@ -111,7 +112,7 @@ class CartStateManager {
         val nextMap = linkedMapOf(
             pending.product.productId to CartItem(
                 product = pending.product,
-                quantity = pending.quantity.coerceIn(1, 99_999)
+                quantity = roundQty(pending.quantity).coerceIn(0.0001, 99_999.0)
             )
         )
         val nextState = CartState(
@@ -127,18 +128,18 @@ class CartStateManager {
         _state.value = _state.value.copy(pendingSwitch = null)
     }
 
-    fun updateItemQuantity(productId: String, newQuantity: Int) {
+    fun updateItemQuantity(productId: String, newQuantity: Double) {
         val current = _state.value
         if (!current.items.containsKey(productId)) return
 
-        if (newQuantity <= 0) {
+        if (newQuantity <= 0.0) {
             removeItem(productId)
             return
         }
 
         val updatedMap = LinkedHashMap(current.items)
         val existing = updatedMap[productId] ?: return
-        updatedMap[productId] = existing.copy(quantity = newQuantity.coerceIn(1, 99_999))
+        updatedMap[productId] = existing.copy(quantity = roundQty(newQuantity).coerceIn(0.0001, 99_999.0))
         _state.value = current.copy(items = updatedMap)
     }
 
@@ -154,10 +155,6 @@ class CartStateManager {
         )
     }
 
-    /**
-     * Switches all existing cart items uniformly between ADD (+) and SELL (-).
-     * Returns any items whose quantity exceeds live stock when targetMode == SELL.
-     */
     fun switchCartModeUniformly(targetMode: CartMode): List<CartItem> {
         val current = _state.value
         if (current.items.isEmpty()) {
@@ -171,7 +168,7 @@ class CartStateManager {
     fun findStockViolations(): List<CartItem> {
         val current = _state.value
         if (current.mode != CartMode.SELL) return emptyList()
-        return current.items.values.filter { it.quantity > it.product.stockQuantity }
+        return current.items.values.filter { it.quantity > it.product.stockQuantity + 1e-6 }
     }
 
     fun refreshProducts(latestProducts: List<Product>) {

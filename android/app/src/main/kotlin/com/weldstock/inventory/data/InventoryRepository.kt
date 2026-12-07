@@ -264,8 +264,8 @@ class InventoryRepository(
         sizeSpec: String?,
         sku: String?,
         unit: String,
-        openingStock: Int,
-        minStockAlert: Int,
+        openingStock: Double,
+        minStockAlert: Double,
         imageBytes: ByteArray?
     ): Result<Product> {
         val activeDepotId = _selectedDepot.value?.depotId
@@ -288,7 +288,7 @@ class InventoryRepository(
                 imageCache.putPreviewBytes(created.productId, created.updatedAtMs, imageBytes)
             }
             refreshCatalog(activeDepotId)
-            if (openingStock > 0) {
+            if (openingStock > 0.0) {
                 refreshLedger()
             }
         }
@@ -304,8 +304,8 @@ class InventoryRepository(
         sizeSpec: String?,
         sku: String?,
         unit: String,
-        stockQuantity: Int?,
-        minStockAlert: Int,
+        stockQuantity: Double?,
+        minStockAlert: Double,
         imageBytes: ByteArray?,
         removeImage: Boolean
     ): Result<Product> {

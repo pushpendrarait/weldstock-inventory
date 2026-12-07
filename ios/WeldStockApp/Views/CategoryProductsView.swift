@@ -192,7 +192,7 @@ struct CategoryProductsView: View {
                                     appStore.handleAddOrSell(product: prod, mode: mode, delta: 1)
                                 },
                                 onDecrementCart: {
-                                    let nextQty = cartState.quantityFor(prod.productId) - 1
+                                    let nextQty = roundQty(cartState.quantityFor(prod.productId) - 1.0)
                                     appStore.updateCartItemQuantity(productId: prod.productId, newQuantity: nextQty)
                                 },
                                 onQuantityBadgeTap: { onQuantityBadgeTap(prod) },

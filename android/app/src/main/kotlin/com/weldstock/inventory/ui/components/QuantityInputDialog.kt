@@ -17,18 +17,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weldstock.inventory.model.CartMode
 import com.weldstock.inventory.model.Product
+import com.weldstock.inventory.model.formatQty
+import com.weldstock.inventory.model.roundQty
 import com.weldstock.inventory.ui.theme.*
 
 @Composable
 fun QuantityInputDialog(
     product: Product,
     mode: CartMode,
-    initialQuantity: Int,
+    initialQuantity: Double,
     onDismiss: () -> Unit,
-    onConfirmQuantity: (Int) -> Unit
+    onConfirmQuantity: (Double) -> Unit
 ) {
     var qtyText by remember(product.productId, initialQuantity) {
-        mutableStateOf(initialQuantity.coerceAtLeast(1).toString())
+        mutableStateOf(formatQty(initialQuantity.coerceAtLeast(1.0)))
     }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -53,7 +55,7 @@ fun QuantityInputDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Available Stock: ${product.stockQuantity} ${product.unit}",
+                    text = "Available Stock: ${formatQty(product.stockQuantity)} ${product.unit}",
                     color = Slate600,
                     fontSize = 12.sp
                 )
@@ -64,12 +66,12 @@ fun QuantityInputDialog(
                 OutlinedTextField(
                     value = qtyText,
                     onValueChange = { raw ->
-                        qtyText = raw.filter { it.isDigit() }.take(5)
+                        qtyText = raw.filter { it.isDigit() || it == '.' }.take(10)
                         validationError = null
                     },
                     label = { Text("Quantity (${product.unit})") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -120,13 +122,13 @@ fun QuantityInputDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val parsed = qtyText.toIntOrNull()
-                    if (parsed == null || parsed <= 0) {
-                        validationError = "Enter a valid quantity (1 or more)"
+                    val parsed = qtyText.toDoubleOrNull()?.let { roundQty(it) }
+                    if (parsed == null || parsed <= 0.0) {
+                        validationError = "Enter a valid positive quantity"
                         return@Button
                     }
-                    if (mode == CartMode.SELL && parsed > product.stockQuantity) {
-                        validationError = "Exceeds available stock (${product.stockQuantity} ${product.unit})"
+                    if (mode == CartMode.SELL && parsed > product.stockQuantity + 1e-6) {
+                        validationError = "Exceeds available stock (${formatQty(product.stockQuantity)} ${product.unit})"
                         return@Button
                     }
                     onConfirmQuantity(parsed)

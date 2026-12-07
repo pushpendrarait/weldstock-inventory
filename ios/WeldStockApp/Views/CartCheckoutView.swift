@@ -68,7 +68,7 @@ struct CartCheckoutView: View {
     private func checkoutList(cartState: CartState, activeMode: CartMode) -> some View {
         let modeColor: Color = activeMode == .add ? .brandEmerald : .sellCrimson
         let stockViolations = activeMode == .sell
-            ? cartState.itemList.filter { $0.quantity > $0.product.stockQuantity }
+            ? cartState.itemList.filter { $0.quantity > $0.product.stockQuantity + 1e-6 }
             : []
 
         ScrollView {
@@ -80,7 +80,7 @@ struct CartCheckoutView: View {
                             Text("Single-Mode Inventory Cart")
                                 .font(.system(size: 16, weight: .heavy))
                                 .foregroundColor(.slate900)
-                            Text("\(cartState.distinctItemCount) product(s) • \(cartState.totalUnits) total units")
+                            Text("\(cartState.distinctItemCount) product(s) • \(formatQty(cartState.totalUnits)) total units")
                                 .font(.system(size: 12))
                                 .foregroundColor(.slate600)
                             if let depotName = appStore.selectedDepot?.name, !depotName.isEmpty {
@@ -146,16 +146,16 @@ struct CartCheckoutView: View {
 
                 if let first = stockViolations.first {
                     ErrorBannerView(
-                        message: "Stock Alert: \"\(first.product.name)\" requests \(first.quantity) \(first.product.unit), but only \(first.product.stockQuantity) available. Reduce quantity before checkout."
+                        message: "Stock Alert: \"\(first.product.name)\" requests \(formatQty(first.quantity)) \(first.product.unit), but only \(formatQty(first.product.stockQuantity)) available. Reduce quantity before checkout."
                     )
                 }
 
                 // Cart Line Items
                 ForEach(cartState.itemList) { item in
-                    let exceeds = activeMode == .sell && item.quantity > item.product.stockQuantity
+                    let exceeds = activeMode == .sell && item.quantity > item.product.stockQuantity + 1e-6
                     let projected = activeMode == .add
-                        ? item.product.stockQuantity + item.quantity
-                        : max(0, item.product.stockQuantity - item.quantity)
+                        ? roundQty(item.product.stockQuantity + item.quantity)
+                        : roundQty(max(0.0, item.product.stockQuantity - item.quantity))
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .top) {
@@ -163,7 +163,7 @@ struct CartCheckoutView: View {
                                 Text(item.product.name)
                                     .font(.system(size: 15, weight: .bold))
                                     .foregroundColor(.slate900)
-                                Text("Stock: \(item.product.stockQuantity) → \(projected) \(item.product.unit)")
+                                Text("Stock: \(formatQty(item.product.stockQuantity)) → \(formatQty(projected)) \(item.product.unit)")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(exceeds ? .sellCrimson : .brandEmeraldDark)
                             }
@@ -190,7 +190,7 @@ struct CartCheckoutView: View {
                                 Button {
                                     appStore.updateCartItemQuantity(
                                         productId: item.product.productId,
-                                        newQuantity: item.quantity - 1
+                                        newQuantity: roundQty(item.quantity - 1.0)
                                     )
                                 } label: {
                                     Text("−")
@@ -204,7 +204,7 @@ struct CartCheckoutView: View {
                                 Button {
                                     onQuantityBadgeTap(item)
                                 } label: {
-                                    Text("\(activeMode.symbol)\(item.quantity) \(item.product.unit)")
+                                    Text("\(activeMode.symbol)\(formatQty(item.quantity)) \(item.product.unit)")
                                         .font(.system(size: 13, weight: .bold))
                                         .foregroundColor(.slate900)
                                         .padding(.horizontal, 10)
@@ -215,7 +215,7 @@ struct CartCheckoutView: View {
                                 Button {
                                     appStore.updateCartItemQuantity(
                                         productId: item.product.productId,
-                                        newQuantity: item.quantity + 1
+                                        newQuantity: roundQty(item.quantity + 1.0)
                                     )
                                 } label: {
                                     Text("+")
@@ -353,7 +353,7 @@ struct CartCheckoutView: View {
             return
         }
         if let first = stockViolations.first {
-            checkoutError = "Reduce quantity for \(first.product.name) to <= \(first.product.stockQuantity)"
+            checkoutError = "Reduce quantity for \(first.product.name) to <= \(formatQty(first.product.stockQuantity))"
             return
         }
 

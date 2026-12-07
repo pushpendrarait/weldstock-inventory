@@ -4,7 +4,7 @@ struct ProductCardView: View {
     let product: Product
     let categoryIconKey: String
     let categoryAccentHex: String
-    let cartQuantity: Int
+    let cartQuantity: Double
     let activeCartMode: CartMode?
     let isAdmin: Bool
 
@@ -138,9 +138,9 @@ struct ProductCardView: View {
             if product.isOutOfStock {
                 return (.sellCrimsonLight, .sellCrimsonBorder, .sellCrimson, "Out of Stock: 0 \(product.unit)")
             } else if product.isLowStock {
-                return (.amberTint, .amberBorder, .instamartOrange, "Low Stock: \(product.stockQuantity) \(product.unit)")
+                return (.amberTint, .amberBorder, .instamartOrange, "Low Stock: \(formatQty(product.stockQuantity)) \(product.unit)")
             } else {
-                return (.brandEmeraldLight, .brandEmeraldBorder, .brandEmeraldDark, "In Stock: \(product.stockQuantity) \(product.unit)")
+                return (.brandEmeraldLight, .brandEmeraldBorder, .brandEmeraldDark, "In Stock: \(formatQty(product.stockQuantity)) \(product.unit)")
             }
         }()
 
@@ -185,7 +185,7 @@ struct ProductCardView: View {
                 Spacer(minLength: 4)
 
                 Button(action: onQuantityBadgeTap) {
-                    Text("\(activeMode.symbol)\(cartQuantity) \(product.unit)")
+                    Text("\(activeMode.symbol)\(formatQty(cartQuantity)) \(product.unit)")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.cardWhite)
                         .lineLimit(1)

@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 private data class QtyDialogTarget(
     val product: Product,
     val mode: CartMode,
-    val initialQty: Int
+    val initialQty: Double
 )
 
 @Composable
@@ -87,21 +87,21 @@ fun MainAppContainer() {
         }
     }
 
-    fun handleAddOrSell(product: Product, mode: CartMode, delta: Int = 1) {
+    fun handleAddOrSell(product: Product, mode: CartMode, delta: Double = 1.0) {
         if (mode == CartMode.SELL) {
-            if (product.stockQuantity <= 0) {
+            if (product.stockQuantity <= 0.0) {
                 showToast("${product.name} is out of stock")
                 return
             }
-            val currentInCart = if (cartState.mode == CartMode.SELL) cartState.quantityFor(product.productId) else 0
-            if (currentInCart + delta > product.stockQuantity) {
-                showToast("Max available stock is ${product.stockQuantity} ${product.unit}")
+            val currentInCart = if (cartState.mode == CartMode.SELL) cartState.quantityFor(product.productId) else 0.0
+            if (currentInCart + delta > product.stockQuantity + 1e-6) {
+                showToast("Max available stock is ${com.weldstock.inventory.model.formatQty(product.stockQuantity)} ${product.unit}")
                 return
             }
         }
         when (val outcome = repository.cartManager.addOrIncrement(product, mode, delta)) {
             is AddToCartOutcome.Updated -> {
-                showToast("${product.name}: ${mode.symbol}${outcome.newQuantity} ${product.unit} in cart")
+                showToast("${product.name}: ${mode.symbol}${com.weldstock.inventory.model.formatQty(outcome.newQuantity)} ${product.unit} in cart")
             }
             is AddToCartOutcome.ModeConflict -> {
                 // ModeConflictDialog opens automatically via cartState.pendingSwitch
@@ -109,10 +109,10 @@ fun MainAppContainer() {
         }
     }
 
-    fun handleExactQty(product: Product, mode: CartMode, qty: Int) {
+    fun handleExactQty(product: Product, mode: CartMode, qty: Double) {
         when (repository.cartManager.setExactQuantity(product, mode, qty)) {
             is AddToCartOutcome.Updated -> {
-                showToast("${product.name} set to ${mode.symbol}$qty ${product.unit}")
+                showToast("${product.name} set to ${mode.symbol}${com.weldstock.inventory.model.formatQty(qty)} ${product.unit}")
             }
             is AddToCartOutcome.ModeConflict -> {
                 // ModeConflictDialog opens automatically
@@ -246,14 +246,14 @@ fun MainAppContainer() {
                             onSelectCategoryId = { selectedCategoryFilter = it },
                             onOpenAddProduct = { showAddProductSheet = true },
                             onOpenProductDetail = { detailProduct = it },
-                            onAddProductTap = { handleAddOrSell(it, CartMode.ADD, 1) },
-                            onSellProductTap = { handleAddOrSell(it, CartMode.SELL, 1) },
+                            onAddProductTap = { handleAddOrSell(it, CartMode.ADD, 1.0) },
+                            onSellProductTap = { handleAddOrSell(it, CartMode.SELL, 1.0) },
                             onIncrementCart = { prod ->
                                 val mode = cartState.mode ?: CartMode.ADD
-                                handleAddOrSell(prod, mode, 1)
+                                handleAddOrSell(prod, mode, 1.0)
                             },
                             onDecrementCart = { prod ->
-                                val nextQty = cartState.quantityFor(prod.productId) - 1
+                                val nextQty = com.weldstock.inventory.model.roundQty(cartState.quantityFor(prod.productId) - 1.0)
                                 repository.cartManager.updateItemQuantity(prod.productId, nextQty)
                             },
                             onQuantityBadgeClick = { prod ->
@@ -287,14 +287,14 @@ fun MainAppContainer() {
                                 browsingCategoryProducts = true
                             },
                             onOpenProductDetail = { detailProduct = it },
-                            onAddProductTap = { handleAddOrSell(it, CartMode.ADD, 1) },
-                            onSellProductTap = { handleAddOrSell(it, CartMode.SELL, 1) },
+                            onAddProductTap = { handleAddOrSell(it, CartMode.ADD, 1.0) },
+                            onSellProductTap = { handleAddOrSell(it, CartMode.SELL, 1.0) },
                             onIncrementCart = { prod ->
                                 val mode = cartState.mode ?: CartMode.ADD
-                                handleAddOrSell(prod, mode, 1)
+                                handleAddOrSell(prod, mode, 1.0)
                             },
                             onDecrementCart = { prod ->
-                                val nextQty = cartState.quantityFor(prod.productId) - 1
+                                val nextQty = com.weldstock.inventory.model.roundQty(cartState.quantityFor(prod.productId) - 1.0)
                                 repository.cartManager.updateItemQuantity(prod.productId, nextQty)
                             },
                             onQuantityBadgeClick = { prod ->
@@ -319,8 +319,8 @@ fun MainAppContainer() {
                         onBrowseCategories = { selectedTab = 0 },
                         onUpdateQuantity = { productId, qty ->
                             val item = cartState.items[productId]
-                            if (item != null && cartState.mode == CartMode.SELL && qty > item.product.stockQuantity) {
-                                showToast("Max available stock is ${item.product.stockQuantity} ${item.product.unit}")
+                            if (item != null && cartState.mode == CartMode.SELL && qty > item.product.stockQuantity + 1e-6) {
+                                showToast("Max available stock is ${com.weldstock.inventory.model.formatQty(item.product.stockQuantity)} ${item.product.unit}")
                             } else {
                                 repository.cartManager.updateItemQuantity(productId, qty)
                             }
@@ -386,7 +386,7 @@ fun MainAppContainer() {
                 selectedCategoryFilter = created.categoryId
                 browsingCategoryProducts = true
                 selectedTab = 0
-                showToast("Added \"${created.name}\" (${created.stockQuantity} ${created.unit})")
+                showToast("Added \"${created.name}\" (${com.weldstock.inventory.model.formatQty(created.stockQuantity)} ${created.unit})")
             }
         )
     }
@@ -403,7 +403,7 @@ fun MainAppContainer() {
             onProductUpdated = { updated ->
                 editingProduct = null
                 repository.cartManager.removeItem(updated.productId)
-                showToast("Updated \"${updated.name}\" (${updated.stockQuantity} ${updated.unit})")
+                showToast("Updated \"${updated.name}\" (${com.weldstock.inventory.model.formatQty(updated.stockQuantity)} ${updated.unit})")
             }
         )
     }
@@ -577,9 +577,9 @@ fun MainAppContainer() {
             pending = pending,
             onKeepCurrent = { repository.cartManager.dismissPendingSwitch() },
             onSwitchAndClear = {
-                if (pending.targetMode == CartMode.SELL && pending.quantity > pending.product.stockQuantity) {
+                if (pending.targetMode == CartMode.SELL && pending.quantity > pending.product.stockQuantity + 1e-6) {
                     repository.cartManager.dismissPendingSwitch()
-                    showToast("${pending.product.name} has only ${pending.product.stockQuantity} ${pending.product.unit} in stock")
+                    showToast("${pending.product.name} has only ${com.weldstock.inventory.model.formatQty(pending.product.stockQuantity)} ${pending.product.unit} in stock")
                 } else {
                     repository.cartManager.confirmClearAndSwitch()
                     showToast("Switched cart to ${pending.targetMode.shortLabel}")

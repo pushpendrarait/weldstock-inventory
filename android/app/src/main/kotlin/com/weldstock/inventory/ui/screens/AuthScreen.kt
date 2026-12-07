@@ -158,7 +158,7 @@ fun AuthScreen(
                         .background(MarketBg)
                         .padding(4.dp)
                 ) {
-                    listOf("Sign In", "Create Account").forEachIndexed { idx, title ->
+                    listOf("Sign In", "Create Company").forEachIndexed { idx, title ->
                         val active = selectedTab == idx
                         Box(
                             modifier = Modifier
@@ -190,7 +190,7 @@ fun AuthScreen(
                             authError = null
                         },
                         label = { Text("Username") },
-                        placeholder = { Text("e.g., operator1") },
+                        placeholder = { Text("e.g., sandeep, devendra, niramal") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -247,7 +247,7 @@ fun AuthScreen(
                         )
                     }
 
-                    // Quick Fill Demo Operator Chip & Admin Note
+                    // Company Workspace Info (Tenant Isolation Enabled)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -255,70 +255,22 @@ fun AuthScreen(
                             .background(SurfaceMuted)
                             .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
                             .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "QUICK TEST CREDENTIALS",
+                            text = "MULTI-COMPANY & MULTI-GODOWN CLOUD",
                             color = Slate600,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1.2f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(BrandEmeraldLight)
-                                    .border(1.dp, BrandEmeraldBorder, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        loginUsername = "operator1"
-                                        loginPassword = "WeldStock@2026"
-                                        authError = null
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Fill Operator (operator1)",
-                                    color = BrandEmeraldDark,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.9f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(AmberTint)
-                                    .border(1.dp, AmberBorder, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        loginUsername = "admin"
-                                        loginPassword = "WeldAdmin@2026"
-                                        authError = null
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Admin (admin)",
-                                    color = InstamartOrange,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
                         Text(
-                            text = "Demo operator: operator1 / WeldStock@2026 • Admin: admin / WeldAdmin@2026",
-                            color = Slate400,
+                            text = "Sign in with your company credentials to access isolated godown stock, decimals, and Challan ledger.",
+                            color = Slate600,
                             fontSize = 11.sp
                         )
                     }
                 } else {
-                    // Create Account Form
+                    // Create Company Form
                     OutlinedTextField(
                         value = regFullName,
                         onValueChange = {
@@ -334,8 +286,8 @@ fun AuthScreen(
                     OutlinedTextField(
                         value = regBusinessName,
                         onValueChange = { regBusinessName = it },
-                        label = { Text("Business / Depot Name (Optional)") },
-                        placeholder = { Text("e.g., Bharat Welding Hardware") },
+                        label = { Text("Company / Account Name *") },
+                        placeholder = { Text("e.g., Apex Welding Distributors") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

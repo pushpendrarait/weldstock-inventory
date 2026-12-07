@@ -67,11 +67,11 @@ struct TransactionReceiptSheet: View {
 
                     ForEach(receipt.items) { item in
                         HStack {
-                            Text("• \(item.productName): \(receipt.txnType.symbol)\(item.quantity) \(item.unit)")
+                            Text("• \(item.productName): \(receipt.txnType.symbol)\(formatQty(item.quantity)) \(item.unit)")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundColor(.slate900)
                             Spacer()
-                            Text("\(item.stockBefore) → \(item.stockAfter)")
+                            Text("\(formatQty(item.stockBefore)) → \(formatQty(item.stockAfter))")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(accent)
                         }

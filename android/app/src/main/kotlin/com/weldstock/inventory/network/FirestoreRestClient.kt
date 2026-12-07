@@ -103,7 +103,12 @@ internal class FirestoreRestClient(
                 }
             }
             if (fsVal.containsKey("doubleValue")) {
-                return (fsVal["doubleValue"] as? Number)?.toDouble() ?: 0.0
+                val raw = fsVal["doubleValue"]
+                return when (raw) {
+                    is Number -> raw.toDouble()
+                    is String -> raw.toDoubleOrNull() ?: 0.0
+                    else -> 0.0
+                }
             }
             if (fsVal.containsKey("timestampValue")) {
                 val ts = fsVal["timestampValue"] as? String
@@ -304,26 +309,81 @@ internal class FirestoreRestClient(
         activeUserId = uid
 
         val now = System.currentTimeMillis()
-        val biz = businessName?.trim()?.takeIf { it.isNotEmpty() }
+        val biz = businessName?.trim()?.takeIf { it.isNotEmpty() } ?: "$cleanName's Company"
+        val accountId = "acct_$uid"
         val userFields = linkedMapOf<String, Any?>(
             "uid" to uid,
             "username" to cleanUser,
             "email" to email,
             "fullName" to cleanName,
             "businessName" to biz,
-            "role" to "ROLE_OPERATOR",
+            "accountId" to accountId,
+            "role" to "ROLE_ADMIN",
             "active" to true,
             "createdAt" to now,
             "updatedAt" to now
         )
         patchDoc("users/$uid", userFields, idToken)
+        patchDoc(
+            "accounts/$accountId",
+            linkedMapOf<String, Any?>(
+                "accountId" to accountId,
+                "name" to biz,
+                "code" to (biz.replace(Regex("[^A-Za-z0-9]"), "").uppercase().take(8).ifEmpty { "COMPANY" }),
+                "location" to "Primary Workspace",
+                "active" to true,
+                "ownerUid" to uid,
+                "createdAt" to now,
+                "updatedAt" to now
+            ),
+            idToken
+        )
+        val initDepotId = "depot_${uid.take(8)}_main"
+        val initCatId = "cat_${uid.take(8)}_general"
+        commitWrites(
+            listOf(
+                buildUpdateWrite(
+                    "depots/$initDepotId",
+                    mapOf(
+                        "depotId" to initDepotId,
+                        "accountId" to accountId,
+                        "name" to "Main Godown",
+                        "code" to "MAIN-01",
+                        "location" to biz,
+                        "defaultDepot" to true,
+                        "displayOrder" to 1,
+                        "active" to true,
+                        "createdBy" to uid,
+                        "createdAt" to now,
+                        "updatedAt" to now
+                    )
+                ),
+                buildUpdateWrite(
+                    "categories/$initCatId",
+                    mapOf(
+                        "categoryId" to initCatId,
+                        "accountId" to accountId,
+                        "name" to "Welding Consumables",
+                        "description" to "Electrodes, filler wires, cutting wheels & spares",
+                        "iconKey" to "electrode",
+                        "accentColorHex" to "#0C831F",
+                        "displayOrder" to 1,
+                        "createdBy" to uid,
+                        "createdAt" to now,
+                        "updatedAt" to now
+                    )
+                )
+            ),
+            idToken
+        )
 
         val profile = UserProfile(
             uid = uid,
             username = cleanUser,
             fullName = cleanName,
             businessName = biz,
-            role = "ROLE_OPERATOR",
+            accountId = accountId,
+            role = "ROLE_ADMIN",
             jwtToken = idToken,
             refreshToken = rToken,
             tokenExpiresAtMs = expMs
@@ -348,29 +408,30 @@ internal class FirestoreRestClient(
 
     fun fetchDepots(): List<Depot> {
         val token = ensureFreshToken()
-        val depotsDocs = listCollection("depots", token)
+        val acctId = resolveAccountId(token)
+        val depotsDocs = listCollection("depots", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
-        val prodDocs = listCollection("products", token)
+        val prodDocs = listCollection("products", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
-        val invDocs = listCollection("depot_inventory", token)
+        val invDocs = listCollection("depot_inventory", token, acctId)
 
-        val invByDepotAndProd = HashMap<String, Int>(invDocs.size * 2)
+        val invByDepotAndProd = HashMap<String, Double>(invDocs.size * 2)
         for (inv in invDocs) {
             val dId = inv.fields["depotId"] as? String ?: continue
             val pId = inv.fields["productId"] as? String ?: continue
-            val qty = (inv.fields["stockQuantity"] as? Number)?.toInt() ?: 0
+            val qty = roundQty((inv.fields["stockQuantity"] as? Number)?.toDouble() ?: 0.0)
             invByDepotAndProd["$dId::$pId"] = qty
         }
 
         return depotsDocs.map { doc ->
             val dId = (doc.fields["depotId"] as? String)?.ifBlank { doc.docId } ?: doc.docId
-            var totalStock = 0
+            var totalStock = 0.0
             var lowCount = 0
             for (p in prodDocs) {
                 val pId = (p.fields["productId"] as? String)?.ifBlank { p.docId } ?: p.docId
-                val stock = invByDepotAndProd["$dId::$pId"] ?: 0
-                val minAlert = (p.fields["minStockAlert"] as? Number)?.toInt() ?: 10
-                totalStock += stock
+                val stock = invByDepotAndProd["$dId::$pId"] ?: 0.0
+                val minAlert = roundQty((p.fields["minStockAlert"] as? Number)?.toDouble() ?: 10.0)
+                totalStock = roundQty(totalStock + stock)
                 if (stock <= minAlert) lowCount++
             }
             Depot(
@@ -389,11 +450,12 @@ internal class FirestoreRestClient(
 
     fun createDepot(name: String, code: String?, location: String?): Depot {
         val token = ensureFreshToken()
+        val acctId = resolveAccountId(token)
         val cleanName = name.trim()
         if (cleanName.length < 2) {
             throw WeldApiException(400, "VALIDATION_ERROR", "Depot name is required")
         }
-        val existingDepots = listCollection("depots", token)
+        val existingDepots = listCollection("depots", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
         val cleanCode = (code?.trim()?.takeIf { it.isNotEmpty() }
             ?: cleanName.replace(Regex("[^A-Za-z0-9]"), "").uppercase().take(4) + "-0" + (existingDepots.size + 1))
@@ -408,7 +470,7 @@ internal class FirestoreRestClient(
         val cleanLoc = location?.trim()?.ifEmpty { "Maharashtra Industrial Hub" } ?: "Maharashtra Industrial Hub"
         val order = existingDepots.size + 1
 
-        val activeProducts = listCollection("products", token)
+        val activeProducts = listCollection("products", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
 
         val writes = ArrayList<Map<String, Any?>>(activeProducts.size + 2)
@@ -417,6 +479,7 @@ internal class FirestoreRestClient(
                 "depots/$depotId",
                 mapOf(
                     "depotId" to depotId,
+                    "accountId" to acctId,
                     "name" to cleanName,
                     "code" to cleanCode,
                     "location" to cleanLoc,
@@ -433,15 +496,16 @@ internal class FirestoreRestClient(
         for (p in activeProducts) {
             val pId = (p.fields["productId"] as? String)?.ifBlank { p.docId } ?: p.docId
             val invId = "${depotId}__${pId}"
-            val minAlert = (p.fields["minStockAlert"] as? Number)?.toInt() ?: 10
+            val minAlert = roundQty((p.fields["minStockAlert"] as? Number)?.toDouble() ?: 10.0)
             writes.add(
                 buildUpdateWrite(
                     "depot_inventory/$invId",
                     mapOf(
                         "inventoryId" to invId,
+                        "accountId" to acctId,
                         "depotId" to depotId,
                         "productId" to pId,
-                        "stockQuantity" to 0,
+                        "stockQuantity" to 0.0,
                         "minStockAlert" to minAlert,
                         "updatedAt" to now
                     )
@@ -450,7 +514,7 @@ internal class FirestoreRestClient(
         }
 
         commitWrites(writes, token)
-        updateSystemStatusCounts(depotsDelta = 1, token = token)
+        updateSystemStatusCounts(token = token)
 
         return Depot(
             depotId = depotId,
@@ -460,31 +524,32 @@ internal class FirestoreRestClient(
             defaultDepot = false,
             displayOrder = order,
             productCount = activeProducts.size,
-            totalStock = 0,
+            totalStock = 0.0,
             lowStockCount = activeProducts.size
         )
     }
 
     fun fetchCategories(query: String? = null, depotId: String? = null): List<Category> {
         val token = ensureFreshToken()
-        val cats = listCollection("categories", token)
-        val prods = listCollection("products", token)
+        val acctId = resolveAccountId(token)
+        val cats = listCollection("categories", token, acctId)
+        val prods = listCollection("products", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
-        val depots = listCollection("depots", token)
+        val depots = listCollection("depots", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
         val resolvedDepotId = resolveDepotId(depotId, depots)
-        val invMap = loadDepotStockMap(resolvedDepotId, token)
+        val invMap = loadDepotStockMap(resolvedDepotId, token, acctId)
 
-        val statsByCat = HashMap<String, Triple<Int, Int, Int>>() // count, units, low
+        val statsByCat = HashMap<String, Triple<Int, Double, Int>>() // count, units, low
         for (p in prods) {
             val pId = (p.fields["productId"] as? String)?.ifBlank { p.docId } ?: p.docId
             val catId = p.fields["categoryId"] as? String ?: continue
-            val stock = invMap[pId] ?: 0
-            val minAlert = (p.fields["minStockAlert"] as? Number)?.toInt() ?: 10
-            val prev = statsByCat[catId] ?: Triple(0, 0, 0)
+            val stock = invMap[pId] ?: 0.0
+            val minAlert = roundQty((p.fields["minStockAlert"] as? Number)?.toDouble() ?: 10.0)
+            val prev = statsByCat[catId] ?: Triple(0, 0.0, 0)
             statsByCat[catId] = Triple(
                 prev.first + 1,
-                prev.second + stock,
+                roundQty(prev.second + stock),
                 prev.third + if (stock <= minAlert) 1 else 0
             )
         }
@@ -492,7 +557,7 @@ internal class FirestoreRestClient(
         val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         return cats.map { doc ->
             val cId = (doc.fields["categoryId"] as? String)?.ifBlank { doc.docId } ?: doc.docId
-            val st = statsByCat[cId] ?: Triple(0, 0, 0)
+            val st = statsByCat[cId] ?: Triple(0, 0.0, 0)
             Category(
                 categoryId = cId,
                 name = doc.fields["name"] as? String ?: "General",
@@ -516,11 +581,12 @@ internal class FirestoreRestClient(
         accentColorHex: String = "#0C831F"
     ): Category {
         val token = ensureFreshToken()
+        val acctId = resolveAccountId(token)
         val cleanName = name.trim()
         if (cleanName.length < 2) {
             throw WeldApiException(400, "VALIDATION_ERROR", "Category name must be at least 2 characters")
         }
-        val existing = listCollection("categories", token)
+        val existing = listCollection("categories", token, acctId)
         existing.firstOrNull { (it.fields["name"] as? String)?.equals(cleanName, ignoreCase = true) == true }?.let { doc ->
             return Category(
                 categoryId = (doc.fields["categoryId"] as? String)?.ifBlank { doc.docId } ?: doc.docId,
@@ -540,6 +606,7 @@ internal class FirestoreRestClient(
             "categories/$catId",
             mapOf(
                 "categoryId" to catId,
+                "accountId" to acctId,
                 "name" to cleanName,
                 "description" to desc,
                 "iconKey" to iconKey,
@@ -572,17 +639,18 @@ internal class FirestoreRestClient(
         depotId: String? = null
     ): List<Product> {
         val token = ensureFreshToken()
-        val depots = listCollection("depots", token)
+        val acctId = resolveAccountId(token)
+        val depots = listCollection("depots", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
         val resolvedDepotId = resolveDepotId(depotId, depots)
         val resolvedDepotName = depots.firstOrNull {
             ((it.fields["depotId"] as? String) ?: it.docId) == resolvedDepotId
-        }?.fields?.get("name") as? String ?: "Thane Main Depot"
+        }?.fields?.get("name") as? String ?: "Main Depot"
 
-        val invMap = loadDepotStockMap(resolvedDepotId, token)
+        val invMap = loadDepotStockMap(resolvedDepotId, token, acctId)
         val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
-        return listCollection("products", token)
+        return listCollection("products", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
             .map { doc -> mapProduct(doc, invMap, resolvedDepotId, resolvedDepotName) }
             .filter { prod ->
@@ -607,13 +675,14 @@ internal class FirestoreRestClient(
         sizeSpec: String? = null,
         sku: String? = null,
         unit: String = "Boxes",
-        openingStock: Int = 0,
-        minStockAlert: Int = 10,
+        openingStock: Double = 0.0,
+        minStockAlert: Double = 10.0,
         depotId: String? = null,
         imageBytes: ByteArray? = null,
         imageContentType: String = "image/jpeg"
     ): Product {
         val token = ensureFreshToken()
+        val acctId = resolveAccountId(token)
         val cleanName = name.trim()
         if (cleanName.length < 2) {
             throw WeldApiException(400, "VALIDATION_ERROR", "Product name must be at least 2 characters")
@@ -638,7 +707,7 @@ internal class FirestoreRestClient(
             ?: "WS-${now.toString(36).uppercase().takeLast(6)}"
         val skuLower = cleanSku.lowercase()
 
-        val activeProds = listCollection("products", token)
+        val activeProds = listCollection("products", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
         if (activeProds.any { (it.fields["skuLower"] as? String) == skuLower ||
                 (it.fields["sku"] as? String)?.equals(cleanSku, ignoreCase = true) == true }
@@ -646,15 +715,15 @@ internal class FirestoreRestClient(
             throw WeldApiException(409, "SKU_EXISTS", "SKU '$cleanSku' already exists on another product")
         }
 
-        val depots = listCollection("depots", token)
+        val depots = listCollection("depots", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
         val resolvedDepotId = resolveDepotId(depotId, depots)
         val resolvedDepotName = depots.firstOrNull {
             ((it.fields["depotId"] as? String) ?: it.docId) == resolvedDepotId
-        }?.fields?.get("name") as? String ?: "Thane Main Depot"
+        }?.fields?.get("name") as? String ?: "Main Depot"
 
-        val opening = openingStock.coerceAtLeast(0)
-        val alert = minStockAlert.coerceAtLeast(0)
+        val opening = roundQty(openingStock).coerceAtLeast(0.0)
+        val alert = roundQty(minStockAlert).coerceAtLeast(0.0)
         val hasImage = imageBytes != null && imageBytes.isNotEmpty()
         val cleanUnit = unit.trim().ifEmpty { "Boxes" }
         val cleanBrand = brand?.trim()?.takeIf { it.isNotEmpty() }
@@ -666,6 +735,7 @@ internal class FirestoreRestClient(
                 "products/$prodId",
                 linkedMapOf<String, Any?>(
                     "productId" to prodId,
+                    "accountId" to acctId,
                     "categoryId" to resolvedCategory.categoryId,
                     "categoryName" to resolvedCategory.name,
                     "name" to cleanName,
@@ -688,12 +758,13 @@ internal class FirestoreRestClient(
         for (d in depots) {
             val dId = (d.fields["depotId"] as? String)?.ifBlank { d.docId } ?: d.docId
             val invId = "${dId}__${prodId}"
-            val qty = if (dId == resolvedDepotId) opening else 0
+            val qty = if (dId == resolvedDepotId) opening else 0.0
             writes.add(
                 buildUpdateWrite(
                     "depot_inventory/$invId",
                     mapOf(
                         "inventoryId" to invId,
+                        "accountId" to acctId,
                         "depotId" to dId,
                         "productId" to prodId,
                         "stockQuantity" to qty,
@@ -711,6 +782,7 @@ internal class FirestoreRestClient(
                     "product_images/$prodId",
                     mapOf(
                         "productId" to prodId,
+                        "accountId" to acctId,
                         "contentType" to imageContentType,
                         "imageBase64" to b64,
                         "sizeBytes" to b64.length,
@@ -720,13 +792,14 @@ internal class FirestoreRestClient(
             )
         }
 
-        if (opening > 0 && resolvedDepotId != null) {
+        if (opening > 0.0 && resolvedDepotId != null) {
             val txnId = "txn_${now.toString(36)}_${UUID.randomUUID().toString().take(4)}"
             writes.add(
                 buildUpdateWrite(
                     "transactions/$txnId",
                     mapOf(
                         "txnId" to txnId,
+                        "accountId" to acctId,
                         "transactionCode" to generateTxnCode("OPEN"),
                         "txnType" to "ADD",
                         "depotId" to resolvedDepotId,
@@ -747,7 +820,7 @@ internal class FirestoreRestClient(
                                 "sku" to cleanSku,
                                 "unit" to cleanUnit,
                                 "quantity" to opening,
-                                "stockBefore" to 0,
+                                "stockBefore" to 0.0,
                                 "stockAfter" to opening
                             )
                         )
@@ -757,7 +830,7 @@ internal class FirestoreRestClient(
         }
 
         commitWrites(writes, token)
-        updateSystemStatusCounts(productsDelta = 1, txnsDelta = if (opening > 0) 1 else 0, token = token)
+        updateSystemStatusCounts(token = token)
 
         return Product(
             productId = prodId,
@@ -789,13 +862,14 @@ internal class FirestoreRestClient(
         sku: String? = null,
         unit: String = "Boxes",
         depotId: String? = null,
-        stockQuantity: Int? = null,
-        minStockAlert: Int = 10,
+        stockQuantity: Double? = null,
+        minStockAlert: Double = 10.0,
         imageBytes: ByteArray? = null,
         imageContentType: String = "image/jpeg",
         removeImage: Boolean = false
     ): Product {
         val token = ensureFreshToken()
+        val acctId = resolveAccountId(token)
         val prodDoc = getDocOrNull("products/$productId", token)
             ?: throw WeldApiException(404, "PRODUCT_NOT_FOUND", "Product not found")
 
@@ -817,19 +891,19 @@ internal class FirestoreRestClient(
             ?: (prodDoc.fields["sku"] as? String ?: "SKU-$productId")
         val skuLower = cleanSku.lowercase()
         val cleanUnit = unit.trim().ifEmpty { "Boxes" }
-        val alert = minStockAlert.coerceAtLeast(0)
+        val alert = roundQty(minStockAlert).coerceAtLeast(0.0)
         val cleanBrand = brand?.trim()?.takeIf { it.isNotEmpty() }
         val cleanSpec = sizeSpec?.trim()?.takeIf { it.isNotEmpty() }
         val now = System.currentTimeMillis()
 
-        val depots = listCollection("depots", token)
+        val depots = listCollection("depots", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
         val resolvedDepotId = resolveDepotId(depotId, depots)
         val resolvedDepotName = depots.firstOrNull {
             ((it.fields["depotId"] as? String) ?: it.docId) == resolvedDepotId
-        }?.fields?.get("name") as? String ?: "Thane Main Depot"
+        }?.fields?.get("name") as? String ?: "Main Depot"
 
-        val existingGlobal = (prodDoc.fields["totalGlobalStock"] as? Number)?.toInt() ?: 0
+        val existingGlobal = roundQty((prodDoc.fields["totalGlobalStock"] as? Number)?.toDouble() ?: 0.0)
         var finalGlobal = existingGlobal
         var currentDepotStock = existingGlobal
 
@@ -837,18 +911,19 @@ internal class FirestoreRestClient(
         if (resolvedDepotId != null) {
             val invId = "${resolvedDepotId}__${productId}"
             val invDoc = getDocOrNull("depot_inventory/$invId", token)
-            val prevDepotQty = (invDoc?.fields?.get("stockQuantity") as? Number)?.toInt() ?: 0
+            val prevDepotQty = roundQty((invDoc?.fields?.get("stockQuantity") as? Number)?.toDouble() ?: 0.0)
             currentDepotStock = prevDepotQty
             if (stockQuantity != null) {
-                val targetQty = stockQuantity.coerceAtLeast(0)
-                val delta = targetQty - prevDepotQty
-                finalGlobal = (existingGlobal + delta).coerceAtLeast(0)
+                val targetQty = roundQty(stockQuantity).coerceAtLeast(0.0)
+                val delta = roundQty(targetQty - prevDepotQty)
+                finalGlobal = roundQty(existingGlobal + delta).coerceAtLeast(0.0)
                 currentDepotStock = targetQty
                 writes.add(
                     buildUpdateWrite(
                         "depot_inventory/$invId",
                         mapOf(
                             "inventoryId" to invId,
+                            "accountId" to acctId,
                             "depotId" to resolvedDepotId,
                             "productId" to productId,
                             "stockQuantity" to targetQty,
@@ -870,6 +945,7 @@ internal class FirestoreRestClient(
 
         val mergedProd = LinkedHashMap<String, Any?>(prodDoc.fields)
         mergedProd["productId"] = productId
+        mergedProd["accountId"] = acctId
         mergedProd["categoryId"] = resolvedCategory.categoryId
         mergedProd["categoryName"] = resolvedCategory.name
         mergedProd["name"] = cleanName
@@ -895,6 +971,7 @@ internal class FirestoreRestClient(
                     "product_images/$productId",
                     mapOf(
                         "productId" to productId,
+                        "accountId" to acctId,
                         "contentType" to imageContentType,
                         "imageBase64" to b64,
                         "sizeBytes" to b64.length,
@@ -927,7 +1004,8 @@ internal class FirestoreRestClient(
 
     fun deleteProduct(productId: String): Boolean {
         val token = ensureFreshToken()
-        val txns = listCollection("transactions", token)
+        val acctId = resolveAccountId(token)
+        val txns = listCollection("transactions", token, acctId)
         @Suppress("UNCHECKED_CAST")
         val hasTxns = txns.any { tDoc ->
             val items = tDoc.fields["items"] as? List<Any?> ?: emptyList()
@@ -945,7 +1023,7 @@ internal class FirestoreRestClient(
                 token
             )
         } else {
-            val depots = listCollection("depots", token)
+            val depots = listCollection("depots", token, acctId)
             val writes = ArrayList<Map<String, Any?>>()
             writes.add(mapOf("delete" to "projects/$projectId/databases/(default)/documents/products/$productId"))
             for (d in depots) {
@@ -957,7 +1035,7 @@ internal class FirestoreRestClient(
             writes.add(mapOf("delete" to "projects/$projectId/databases/(default)/documents/product_images/$productId"))
             commitWrites(writes, token)
         }
-        updateSystemStatusCounts(productsDelta = -1, token = token)
+        updateSystemStatusCounts(token = token)
         return true
     }
 
@@ -978,12 +1056,14 @@ internal class FirestoreRestClient(
 
     fun uploadProductImage(productId: String, imageBytes: ByteArray, contentType: String): Product {
         val token = ensureFreshToken()
+        val acctId = resolveAccountId(token)
         val now = System.currentTimeMillis()
         val b64 = Base64.getEncoder().encodeToString(imageBytes)
         patchDoc(
             "product_images/$productId",
             mapOf(
                 "productId" to productId,
+                "accountId" to acctId,
                 "contentType" to contentType,
                 "imageBase64" to b64,
                 "sizeBytes" to b64.length,
@@ -993,7 +1073,7 @@ internal class FirestoreRestClient(
         )
         val prodDoc = getDocOrNull("products/$productId", token)
         if (prodDoc != null) {
-            val globalStock = (prodDoc.fields["totalGlobalStock"] as? Number)?.toInt() ?: 0
+            val globalStock = roundQty((prodDoc.fields["totalGlobalStock"] as? Number)?.toDouble() ?: 0.0)
             patchDocFieldsMask(
                 "products/$productId",
                 mapOf("totalGlobalStock" to globalStock, "hasImage" to true, "updatedAt" to now),
@@ -1027,13 +1107,14 @@ internal class FirestoreRestClient(
         }
 
         val token = ensureFreshToken()
-        val depots = listCollection("depots", token)
+        val acctId = resolveAccountId(token)
+        val depots = listCollection("depots", token, acctId)
             .filter { (it.fields["active"] as? Boolean) != false }
         val resolvedDepotId = resolveDepotId(depotId, depots)
             ?: throw WeldApiException(400, "NO_DEPOT", "No active depot selected")
         val resolvedDepotName = depots.firstOrNull {
             ((it.fields["depotId"] as? String) ?: it.docId) == resolvedDepotId
-        }?.fields?.get("name") as? String ?: "Thane Main Depot"
+        }?.fields?.get("name") as? String ?: "Main Depot"
 
         val sortedItems = items.sortedBy { it.product.productId }
         val cleanComment = comment?.trim()?.takeIf { it.isNotEmpty() }
@@ -1043,6 +1124,7 @@ internal class FirestoreRestClient(
             try {
                 return executeAtomicTransactionCommit(
                     token = token,
+                    acctId = acctId,
                     txnType = txnType,
                     depotId = resolvedDepotId,
                     depotName = resolvedDepotName,
@@ -1065,6 +1147,7 @@ internal class FirestoreRestClient(
     @Suppress("UNCHECKED_CAST")
     private fun executeAtomicTransactionCommit(
         token: String,
+        acctId: String,
         txnType: CartMode,
         depotId: String,
         depotName: String,
@@ -1101,7 +1184,7 @@ internal class FirestoreRestClient(
         val writes = ArrayList<Map<String, Any?>>()
         val lineItems = ArrayList<TransactionLineItem>(sortedItems.size)
         val rawLineItems = ArrayList<Map<String, Any?>>(sortedItems.size)
-        var totalUnits = 0
+        var totalUnits = 0.0
 
         for (item in sortedItems) {
             val pId = item.product.productId
@@ -1113,9 +1196,9 @@ internal class FirestoreRestClient(
 
             val prodFields = prodDoc.fields
             val prodName = prodFields["name"] as? String ?: item.product.name
-            val stockBefore = (invDoc?.fields?.get("stockQuantity") as? Number)?.toInt() ?: 0
-            val qty = item.quantity
-            if (txnType == CartMode.SELL && stockBefore < qty) {
+            val stockBefore = roundQty((invDoc?.fields?.get("stockQuantity") as? Number)?.toDouble() ?: 0.0)
+            val qty = roundQty(item.quantity)
+            if (txnType == CartMode.SELL && stockBefore + 1e-6 < qty) {
                 throw WeldApiException(
                     statusCode = 409,
                     errorCode = "INSUFFICIENT_STOCK",
@@ -1127,11 +1210,11 @@ internal class FirestoreRestClient(
                 )
             }
 
-            val stockAfter = if (txnType == CartMode.ADD) stockBefore + qty else stockBefore - qty
-            val delta = stockAfter - stockBefore
-            val prevGlobal = (prodFields["totalGlobalStock"] as? Number)?.toInt() ?: 0
-            val nextGlobal = (prevGlobal + delta).coerceAtLeast(0)
-            val minAlert = (prodFields["minStockAlert"] as? Number)?.toInt() ?: item.product.minStockAlert
+            val stockAfter = roundQty(if (txnType == CartMode.ADD) stockBefore + qty else (stockBefore - qty).coerceAtLeast(0.0))
+            val delta = roundQty(stockAfter - stockBefore)
+            val prevGlobal = roundQty((prodFields["totalGlobalStock"] as? Number)?.toDouble() ?: 0.0)
+            val nextGlobal = roundQty(prevGlobal + delta).coerceAtLeast(0.0)
+            val minAlert = roundQty((prodFields["minStockAlert"] as? Number)?.toDouble() ?: item.product.minStockAlert)
             val hasImg = prodFields["hasImage"] as? Boolean ?: item.product.hasImage
             val catName = prodFields["categoryName"] as? String ?: item.product.categoryName
             val sku = prodFields["sku"] as? String ?: item.product.sku
@@ -1141,6 +1224,7 @@ internal class FirestoreRestClient(
                 "depot_inventory/${depotId}__${pId}",
                 mapOf(
                     "inventoryId" to "${depotId}__${pId}",
+                    "accountId" to acctId,
                     "depotId" to depotId,
                     "productId" to pId,
                     "stockQuantity" to stockAfter,
@@ -1175,7 +1259,7 @@ internal class FirestoreRestClient(
             }
             writes.add(prodUpdateWrite)
 
-            totalUnits += qty
+            totalUnits = roundQty(totalUnits + qty)
             lineItems.add(
                 TransactionLineItem(
                     productId = pId,
@@ -1209,6 +1293,7 @@ internal class FirestoreRestClient(
                 "transactions/$txnId",
                 mapOf(
                     "txnId" to txnId,
+                    "accountId" to acctId,
                     "transactionCode" to txnCode,
                     "txnType" to txnType.apiValue,
                     "depotId" to depotId,
@@ -1232,6 +1317,7 @@ internal class FirestoreRestClient(
                 "audit_logs/$logId",
                 mapOf(
                     "logId" to logId,
+                    "accountId" to acctId,
                     "action" to "TRANSACTION_${txnType.apiValue}",
                     "actorUid" to actorUid,
                     "actorUsername" to actorUsername,
@@ -1244,7 +1330,7 @@ internal class FirestoreRestClient(
         )
 
         commitWrites(writes, token)
-        updateSystemStatusCounts(txnsDelta = 1, token = token)
+        updateSystemStatusCounts(token = token)
 
         return TransactionRecord(
             txnId = txnId,
@@ -1268,12 +1354,13 @@ internal class FirestoreRestClient(
         typeFilter: CartMode? = null,
         query: String? = null,
         depotId: String? = null,
-        limit: Int = 50
+        limit: Int = 1000
     ): List<TransactionRecord> {
         val token = ensureFreshToken()
+        val acctId = resolveAccountId(token)
         val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
-        return listCollection("transactions", token)
+        return listCollection("transactions", token, acctId)
             .map { doc ->
                 val f = doc.fields
                 val rawItems = (f["items"] as? List<Any?>).orEmpty().mapNotNull { rawItem ->
@@ -1284,9 +1371,9 @@ internal class FirestoreRestClient(
                         categoryName = m["categoryName"] as? String,
                         sku = m["sku"] as? String,
                         unit = (m["unit"] as? String)?.ifBlank { "Boxes" } ?: "Boxes",
-                        quantity = (m["quantity"] as? Number)?.toInt() ?: 0,
-                        stockBefore = (m["stockBefore"] as? Number)?.toInt() ?: 0,
-                        stockAfter = (m["stockAfter"] as? Number)?.toInt() ?: 0
+                        quantity = roundQty((m["quantity"] as? Number)?.toDouble() ?: 0.0),
+                        stockBefore = roundQty((m["stockBefore"] as? Number)?.toDouble() ?: 0.0),
+                        stockAfter = roundQty((m["stockAfter"] as? Number)?.toDouble() ?: 0.0)
                     )
                 }
                 val txnId = (f["txnId"] as? String)?.ifBlank { doc.docId } ?: doc.docId
@@ -1300,7 +1387,7 @@ internal class FirestoreRestClient(
                     depotId = (f["depotId"] as? String)?.takeIf { it.isNotBlank() },
                     depotName = (f["depotName"] as? String)?.takeIf { it.isNotBlank() },
                     totalItems = (f["totalItems"] as? Number)?.toInt() ?: rawItems.size,
-                    totalUnits = (f["totalUnits"] as? Number)?.toInt() ?: rawItems.sumOf { it.quantity },
+                    totalUnits = roundQty((f["totalUnits"] as? Number)?.toDouble() ?: rawItems.sumOf { it.quantity }),
                     createdByUsername = f["createdByUsername"] as? String ?: "operator",
                     createdAtMs = (f["createdAt"] as? Number)?.toLong() ?: 0L,
                     items = rawItems
@@ -1393,6 +1480,7 @@ internal class FirestoreRestClient(
             "email" to email,
             "fullName" to fallbackName,
             "businessName" to "WeldStock Depot",
+            "accountId" to "acct_$uid",
             "role" to "ROLE_OPERATOR",
             "active" to true,
             "createdAt" to now,
@@ -1415,6 +1503,7 @@ internal class FirestoreRestClient(
             username = username,
             fullName = (fields["fullName"] as? String)?.ifBlank { username } ?: username,
             businessName = (fields["businessName"] as? String)?.takeIf { it.isNotBlank() },
+            accountId = (fields["accountId"] as? String)?.takeIf { it.isNotBlank() },
             role = (fields["role"] as? String)?.ifBlank { "ROLE_OPERATOR" } ?: "ROLE_OPERATOR",
             jwtToken = idToken,
             refreshToken = rToken,
@@ -1424,15 +1513,15 @@ internal class FirestoreRestClient(
 
     private fun mapProduct(
         doc: FirestoreDoc,
-        depotStockMap: Map<String, Int>,
+        depotStockMap: Map<String, Double>,
         depotId: String?,
         depotName: String?
     ): Product {
         val f = doc.fields
         val pId = (f["productId"] as? String)?.ifBlank { doc.docId } ?: doc.docId
-        val stock = depotStockMap[pId] ?: 0
-        val minAlert = (f["minStockAlert"] as? Number)?.toInt() ?: 10
-        val globalStock = (f["totalGlobalStock"] as? Number)?.toInt() ?: stock
+        val stock = roundQty(depotStockMap[pId] ?: 0.0)
+        val minAlert = roundQty((f["minStockAlert"] as? Number)?.toDouble() ?: 10.0)
+        val globalStock = roundQty((f["totalGlobalStock"] as? Number)?.toDouble() ?: stock)
         return Product(
             productId = pId,
             categoryId = f["categoryId"] as? String ?: "",
@@ -1454,14 +1543,14 @@ internal class FirestoreRestClient(
         )
     }
 
-    private fun loadDepotStockMap(depotId: String?, token: String): Map<String, Int> {
+    private fun loadDepotStockMap(depotId: String?, token: String, accountId: String): Map<String, Double> {
         if (depotId.isNullOrBlank()) return emptyMap()
-        val invDocs = listCollection("depot_inventory", token)
-        val out = HashMap<String, Int>(invDocs.size)
+        val invDocs = listCollection("depot_inventory", token, accountId)
+        val out = HashMap<String, Double>(invDocs.size)
         for (doc in invDocs) {
             if ((doc.fields["depotId"] as? String) == depotId) {
                 val pId = doc.fields["productId"] as? String ?: continue
-                out[pId] = (doc.fields["stockQuantity"] as? Number)?.toInt() ?: 0
+                out[pId] = roundQty((doc.fields["stockQuantity"] as? Number)?.toDouble() ?: 0.0)
             }
         }
         return out
@@ -1478,27 +1567,25 @@ internal class FirestoreRestClient(
         return def?.let { (it.fields["depotId"] as? String)?.ifBlank { it.docId } ?: it.docId }
     }
 
+    private fun resolveAccountId(token: String): String {
+        activeUser?.accountId?.takeIf { it.isNotBlank() }?.let { return it }
+        val uid = activeUserId ?: throw WeldApiException(401, "UNAUTHORIZED", "Missing active user")
+        val doc = getDocOrNull("users/$uid", token)
+        val acctId = (doc?.fields?.get("accountId") as? String)?.takeIf { it.isNotBlank() }
+            ?: throw WeldApiException(403, "NO_ACCOUNT", "User account assignment is missing")
+        activeUser = activeUser?.copy(accountId = acctId)
+        return acctId
+    }
+
     private fun updateSystemStatusCounts(
-        productsDelta: Int = 0,
-        depotsDelta: Int = 0,
-        txnsDelta: Int = 0,
         token: String
     ) {
         try {
-            val prev = getDocOrNull("system/status", token)?.fields ?: emptyMap()
-            val depotsCount = (((prev["depotsCount"] as? Number)?.toInt() ?: 3) + depotsDelta).coerceAtLeast(0)
-            val categoriesCount = (prev["categoriesCount"] as? Number)?.toInt() ?: 6
-            val productsCount = (((prev["productsCount"] as? Number)?.toInt() ?: 19) + productsDelta).coerceAtLeast(0)
-            val transactionsCount = (((prev["transactionsCount"] as? Number)?.toInt() ?: 0) + txnsDelta).coerceAtLeast(0)
             patchDoc(
                 "system/status",
                 mapOf(
                     "status" to "UP",
                     "database" to "Cloud Firestore (Spark)",
-                    "depotsCount" to depotsCount,
-                    "categoriesCount" to categoriesCount,
-                    "productsCount" to productsCount,
-                    "transactionsCount" to transactionsCount,
                     "updatedAt" to System.currentTimeMillis()
                 ),
                 token
@@ -1507,27 +1594,30 @@ internal class FirestoreRestClient(
         }
     }
 
-    private fun listCollection(collectionName: String, token: String): List<FirestoreDoc> {
-        val docs = ArrayList<FirestoreDoc>()
-        var pageToken: String? = null
-        while (true) {
-            val qs = buildString {
-                append("?pageSize=200")
-                if (!pageToken.isNullOrBlank()) {
-                    append("&pageToken=")
-                    append(URLEncoder.encode(pageToken, StandardCharsets.UTF_8.name()))
-                }
-            }
-            val raw = httpAuthorized("$firestoreRoot/$collectionName$qs", "GET", null, token)
-            val parsed = WeldJson.parseObject(raw)
+    private fun listCollection(collectionName: String, token: String, accountId: String = resolveAccountId(token)): List<FirestoreDoc> {
+        val queryPayload = WeldJson.encode(
+            mapOf(
+                "structuredQuery" to mapOf(
+                    "from" to listOf(mapOf("collectionId" to collectionName)),
+                    "where" to mapOf(
+                        "fieldFilter" to mapOf(
+                            "field" to mapOf("fieldPath" to "accountId"),
+                            "op" to "EQUAL",
+                            "value" to mapOf("stringValue" to accountId)
+                        )
+                    )
+                )
+            )
+        )
+        val raw = httpAuthorized("$firestoreRoot:runQuery", "POST", queryPayload, token)
+        val entries = WeldJson.parseArray(raw)
+        val docs = ArrayList<FirestoreDoc>(entries.size)
+        for (entry in entries) {
             @Suppress("UNCHECKED_CAST")
-            val rawDocs = parsed["documents"] as? List<Any?> ?: emptyList()
-            for (d in rawDocs) {
-                val map = d as? Map<String, Any?> ?: continue
-                docs.add(decodeFsDocument(map))
-            }
-            pageToken = (parsed["nextPageToken"] as? String)?.takeIf { it.isNotBlank() }
-            if (pageToken == null) break
+            val row = entry as? Map<String, Any?> ?: continue
+            @Suppress("UNCHECKED_CAST")
+            val docObj = row["document"] as? Map<String, Any?> ?: continue
+            docs.add(decodeFsDocument(docObj))
         }
         return docs
     }

@@ -27,11 +27,28 @@ enum class CartMode(
     }
 }
 
+fun roundQty(raw: Double): Double {
+    if (raw.isNaN() || raw.isInfinite()) return 0.0
+    return kotlin.math.round(raw * 10000.0) / 10000.0
+}
+
+fun formatQty(raw: Double): String {
+    val r = roundQty(raw)
+    val whole = r.toLong()
+    return if (kotlin.math.abs(r - whole.toDouble()) < 1e-6) {
+        whole.toString()
+    } else {
+        val formatted = String.format(java.util.Locale.US, "%.4f", r)
+        formatted.trimEnd('0').trimEnd('.')
+    }
+}
+
 data class UserProfile(
     val uid: String,
     val username: String,
     val fullName: String,
     val businessName: String? = null,
+    val accountId: String? = null,
     val role: String = "ROLE_OPERATOR",
     val jwtToken: String? = null,
     val refreshToken: String? = null,
@@ -72,7 +89,7 @@ data class Depot(
     val defaultDepot: Boolean = false,
     val displayOrder: Int = 0,
     val productCount: Int = 0,
-    val totalStock: Int = 0,
+    val totalStock: Double = 0.0,
     val lowStockCount: Int = 0
 )
 
@@ -85,7 +102,7 @@ data class Category(
     val displayOrder: Int = 0,
     val productCount: Int = 0,
     val lowStockCount: Int = 0,
-    val totalUnits: Int = 0
+    val totalUnits: Double = 0.0
 )
 
 data class Product(
@@ -97,9 +114,9 @@ data class Product(
     val brand: String? = null,
     val sizeSpec: String? = null,
     val unit: String = "Boxes",
-    val stockQuantity: Int = 0,
-    val totalGlobalStock: Int = stockQuantity,
-    val minStockAlert: Int = 10,
+    val stockQuantity: Double = 0.0,
+    val totalGlobalStock: Double = stockQuantity,
+    val minStockAlert: Double = 10.0,
     val lowStock: Boolean = stockQuantity <= minStockAlert,
     val hasImage: Boolean = false,
     val imageUrl: String? = null,
@@ -107,19 +124,19 @@ data class Product(
     val depotName: String? = null,
     val updatedAtMs: Long = 0L
 ) {
-    val isOutOfStock: Boolean get() = stockQuantity <= 0
+    val isOutOfStock: Boolean get() = stockQuantity <= 0.0
     val isLowStock: Boolean get() = lowStock || stockQuantity <= minStockAlert
 }
 
 data class CartItem(
     val product: Product,
-    val quantity: Int
+    val quantity: Double
 )
 
 data class PendingCartSwitch(
     val product: Product,
     val targetMode: CartMode,
-    val quantity: Int
+    val quantity: Double
 )
 
 data class TransactionLineItem(
@@ -128,9 +145,9 @@ data class TransactionLineItem(
     val categoryName: String? = null,
     val sku: String? = null,
     val unit: String = "Boxes",
-    val quantity: Int,
-    val stockBefore: Int,
-    val stockAfter: Int
+    val quantity: Double,
+    val stockBefore: Double,
+    val stockAfter: Double
 )
 
 data class TransactionRecord(
@@ -143,7 +160,7 @@ data class TransactionRecord(
     val depotId: String? = null,
     val depotName: String? = null,
     val totalItems: Int,
-    val totalUnits: Int,
+    val totalUnits: Double,
     val createdByUsername: String,
     val createdAtMs: Long,
     val createdAtText: String? = null,
@@ -156,8 +173,8 @@ class WeldApiException(
     override val message: String,
     val productId: String? = null,
     val productName: String? = null,
-    val requestedQty: Int? = null,
-    val availableQty: Int? = null
+    val requestedQty: Double? = null,
+    val availableQty: Double? = null
 ) : RuntimeException(message) {
     val isInsufficientStock: Boolean
         get() = statusCode == 409 && (errorCode == "INSUFFICIENT_STOCK" || message.contains("Insufficient", ignoreCase = true))

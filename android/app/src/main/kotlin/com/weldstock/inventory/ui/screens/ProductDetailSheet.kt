@@ -25,6 +25,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.weldstock.inventory.model.CartMode
 import com.weldstock.inventory.model.Category
 import com.weldstock.inventory.model.Product
+import com.weldstock.inventory.model.formatQty
+import com.weldstock.inventory.model.roundQty
 import com.weldstock.inventory.ui.components.WeldIconCategory
 import com.weldstock.inventory.ui.components.WeldIconEdit
 import com.weldstock.inventory.ui.components.WeldIconTrash
@@ -35,21 +37,21 @@ import com.weldstock.inventory.util.ProductImageCache
 fun ProductDetailSheet(
     product: Product,
     category: Category?,
-    currentCartQuantity: Int,
+    currentCartQuantity: Double,
     activeCartMode: CartMode?,
     imageCache: ProductImageCache,
     isAdmin: Boolean = false,
     onEditProduct: (() -> Unit)? = null,
     onDeleteProduct: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    onStageQuantity: (CartMode, Int) -> Unit
+    onStageQuantity: (CartMode, Double) -> Unit
 ) {
     val accent = parseHexColorOrDefault(category?.accentColorHex, BrandEmerald)
     var selectedMode by remember(product.productId, activeCartMode) {
         mutableStateOf(activeCartMode ?: CartMode.ADD)
     }
     var qtyText by remember(product.productId, currentCartQuantity) {
-        mutableStateOf(if (currentCartQuantity > 0) currentCartQuantity.toString() else "10")
+        mutableStateOf(if (currentCartQuantity > 0.0) formatQty(currentCartQuantity) else "10")
     }
     var errorText by remember { mutableStateOf<String?>(null) }
     var loadedBitmap by remember(product.productId, product.hasImage) { mutableStateOf<ImageBitmap?>(null) }
@@ -163,14 +165,14 @@ fun ProductDetailSheet(
                         )
                         if (product.totalGlobalStock != product.stockQuantity) {
                             Text(
-                                text = "All Depots Total: ${product.totalGlobalStock} ${product.unit}",
+                                text = "All Depots Total: ${formatQty(product.totalGlobalStock)} ${product.unit}",
                                 color = Slate400,
                                 fontSize = 10.sp
                             )
                         }
                     }
                     Text(
-                        text = "${product.stockQuantity} ${product.unit}",
+                        text = "${formatQty(product.stockQuantity)} ${product.unit}",
                         color = if (product.isLowStock) InstamartOrange else BrandEmeraldDark,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -284,12 +286,12 @@ fun ProductDetailSheet(
                 OutlinedTextField(
                     value = qtyText,
                     onValueChange = { raw ->
-                        qtyText = raw.filter(Char::isDigit).take(5)
+                        qtyText = raw.filter { it.isDigit() || it == '.' }.take(10)
                         errorText = null
                     },
                     label = { Text("Exact Quantity (${product.unit})") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -333,13 +335,13 @@ fun ProductDetailSheet(
                 val ctaColor = if (selectedMode == CartMode.ADD) BrandEmerald else SellCrimson
                 Button(
                     onClick = {
-                        val qty = qtyText.toIntOrNull()
-                        if (qty == null || qty <= 0) {
+                        val qty = qtyText.toDoubleOrNull()?.let { roundQty(it) }
+                        if (qty == null || qty <= 0.0) {
                             errorText = "Enter a valid positive quantity"
                             return@Button
                         }
-                        if (selectedMode == CartMode.SELL && qty > product.stockQuantity) {
-                            errorText = "Cannot sell $qty ${product.unit}; only ${product.stockQuantity} in stock"
+                        if (selectedMode == CartMode.SELL && qty > product.stockQuantity + 1e-6) {
+                            errorText = "Cannot sell ${formatQty(qty)} ${product.unit}; only ${formatQty(product.stockQuantity)} in stock"
                             return@Button
                         }
                         onStageQuantity(selectedMode, qty)

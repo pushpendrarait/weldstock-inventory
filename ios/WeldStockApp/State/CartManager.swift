@@ -16,11 +16,11 @@ struct CartState: Equatable, Sendable {
     }
 
     var distinctItemCount: Int { itemList.count }
-    var totalUnits: Int { itemList.reduce(0) { $0 + $1.quantity } }
+    var totalUnits: Double { roundQty(itemList.reduce(0.0) { $0 + $1.quantity }) }
     var isEmpty: Bool { itemList.isEmpty }
 
-    func quantityFor(_ productId: String) -> Int {
-        itemList.first(where: { $0.product.productId == productId })?.quantity ?? 0
+    func quantityFor(_ productId: String) -> Double {
+        itemList.first(where: { $0.product.productId == productId })?.quantity ?? 0.0
     }
 
     func item(for productId: String) -> CartItem? {
@@ -29,7 +29,7 @@ struct CartState: Equatable, Sendable {
 }
 
 enum AddToCartOutcome: Equatable, Sendable {
-    case updated(mode: CartMode, newQuantity: Int)
+    case updated(mode: CartMode, newQuantity: Double)
     case modeConflict(currentMode: CartMode, targetMode: CartMode, pending: PendingCartSwitch)
 }
 
@@ -42,9 +42,9 @@ final class CartManager: ObservableObject {
     func addOrIncrement(
         product: Product,
         targetMode: CartMode,
-        delta: Int = 1
+        delta: Double = 1.0
     ) -> AddToCartOutcome {
-        let safeDelta = min(max(delta, 1), 99_999)
+        let safeDelta = min(max(roundQty(delta), 0.0001), 99_999.0)
         let current = state
 
         if !current.itemList.isEmpty, let currentMode = current.mode, currentMode != targetMode {
@@ -62,9 +62,9 @@ final class CartManager: ObservableObject {
         }
 
         var updatedItems = current.itemList
-        let nextQty: Int
+        let nextQty: Double
         if let index = updatedItems.firstIndex(where: { $0.product.productId == product.productId }) {
-            nextQty = min(max(updatedItems[index].quantity + safeDelta, 1), 99_999)
+            nextQty = min(max(roundQty(updatedItems[index].quantity + safeDelta), 0.0001), 99_999.0)
             updatedItems[index] = CartItem(product: product, quantity: nextQty)
         } else {
             nextQty = safeDelta
@@ -79,18 +79,18 @@ final class CartManager: ObservableObject {
     func setExactQuantity(
         product: Product,
         targetMode: CartMode,
-        exactQuantity: Int
+        exactQuantity: Double
     ) -> AddToCartOutcome {
         let current = state
 
-        if exactQuantity <= 0 {
+        if exactQuantity <= 0.0 {
             if current.mode == targetMode {
                 removeItem(productId: product.productId)
             }
-            return .updated(mode: current.mode ?? targetMode, newQuantity: 0)
+            return .updated(mode: current.mode ?? targetMode, newQuantity: 0.0)
         }
 
-        let clampedQty = min(max(exactQuantity, 1), 99_999)
+        let clampedQty = min(max(roundQty(exactQuantity), 0.0001), 99_999.0)
         if !current.itemList.isEmpty, let currentMode = current.mode, currentMode != targetMode {
             let pending = PendingCartSwitch(
                 product: product,
@@ -119,7 +119,7 @@ final class CartManager: ObservableObject {
     @discardableResult
     func confirmClearAndSwitch() -> CartState {
         guard let pending = state.pendingSwitch else { return state }
-        let clampedQty = min(max(pending.quantity, 1), 99_999)
+        let clampedQty = min(max(roundQty(pending.quantity), 0.0001), 99_999.0)
         let nextState = CartState(
             mode: pending.targetMode,
             itemList: [CartItem(product: pending.product, quantity: clampedQty)],
@@ -137,16 +137,16 @@ final class CartManager: ObservableObject {
         )
     }
 
-    func updateItemQuantity(productId: String, newQuantity: Int) {
+    func updateItemQuantity(productId: String, newQuantity: Double) {
         guard let index = state.itemList.firstIndex(where: { $0.product.productId == productId }) else {
             return
         }
-        if newQuantity <= 0 {
+        if newQuantity <= 0.0 {
             removeItem(productId: productId)
             return
         }
         var updatedItems = state.itemList
-        let clamped = min(max(newQuantity, 1), 99_999)
+        let clamped = min(max(roundQty(newQuantity), 0.0001), 99_999.0)
         updatedItems[index].quantity = clamped
         state = CartState(
             mode: state.mode,
@@ -182,7 +182,7 @@ final class CartManager: ObservableObject {
 
     func findStockViolations() -> [CartItem] {
         guard state.mode == .sell else { return [] }
-        return state.itemList.filter { $0.quantity > $0.product.stockQuantity }
+        return state.itemList.filter { $0.quantity > $0.product.stockQuantity + 1e-6 }
     }
 
     func refreshProducts(_ latestProducts: [Product]) {

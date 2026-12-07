@@ -116,7 +116,7 @@ class WeldJsonAndClientTest {
         assertEquals("Welding Electrodes", cat.name)
         assertEquals("#0C831F", cat.accentColorHex)
         assertEquals(4, cat.productCount)
-        assertEquals(410, cat.totalUnits)
+        assertEquals(410.0, cat.totalUnits, 1e-6)
 
         val prod = client.parseProduct(
             WeldJson.parseObject(
@@ -130,8 +130,8 @@ class WeldJsonAndClientTest {
                   "brand": "Mangalam",
                   "sizeSpec": "3.15mm x 350mm",
                   "unit": "Boxes",
-                  "stockQuantity": 0,
-                  "totalGlobalStock": 25,
+                  "stockQuantity": 139.62,
+                  "totalGlobalStock": 164.62,
                   "depotId": "depot_thane_main",
                   "depotName": "Thane Main Depot",
                   "minStockAlert": 20,
@@ -144,12 +144,12 @@ class WeldJsonAndClientTest {
         )
         assertEquals("prod_elec_mangalam_6013", prod.productId)
         assertEquals("Mangalam 6013", prod.name)
-        assertEquals(0, prod.stockQuantity)
-        assertEquals(25, prod.totalGlobalStock)
+        assertEquals(139.62, prod.stockQuantity, 1e-6)
+        assertEquals(164.62, prod.totalGlobalStock, 1e-6)
         assertEquals("depot_thane_main", prod.depotId)
         assertEquals("Thane Main Depot", prod.depotName)
         assertTrue(prod.hasImage)
-        assertTrue(prod.isOutOfStock)
+        assertFalse(prod.isOutOfStock)
 
         val depot = client.parseDepot(
             WeldJson.parseObject(
@@ -172,7 +172,7 @@ class WeldJsonAndClientTest {
         assertEquals("Thane Main Depot", depot.name)
         assertEquals("THN-01", depot.code)
         assertTrue(depot.defaultDepot)
-        assertEquals(0, depot.totalStock)
+        assertEquals(0.0, depot.totalStock, 1e-6)
     }
 
     @Test
@@ -218,8 +218,8 @@ class WeldJsonAndClientTest {
         assertEquals("CH-2026-0198", txn.challanNumber)
         assertEquals("Dispatched to Bharat Steel", txn.comment)
         assertEquals(1, txn.items.size)
-        assertEquals(120, txn.items.first().stockBefore)
-        assertEquals(105, txn.items.first().stockAfter)
+        assertEquals(120.0, txn.items.first().stockBefore, 1e-6)
+        assertEquals(105.0, txn.items.first().stockAfter, 1e-6)
 
         val errorJson = """
             {
@@ -240,8 +240,8 @@ class WeldJsonAndClientTest {
         assertTrue(apiEx.isInsufficientStock)
         assertEquals("INSUFFICIENT_STOCK", apiEx.errorCode)
         assertEquals("prod_elec_mangalam_6013", apiEx.productId)
-        assertEquals(150, apiEx.requestedQty)
-        assertEquals(120, apiEx.availableQty)
+        assertEquals(150.0, apiEx.requestedQty!!, 1e-6)
+        assertEquals(120.0, apiEx.availableQty!!, 1e-6)
     }
 
     @Test

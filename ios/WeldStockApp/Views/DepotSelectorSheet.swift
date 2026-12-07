@@ -56,7 +56,7 @@ struct DepotSelectorSheet: View {
                                             .foregroundColor(.slate600)
                                     }
 
-                                    Text("\(depot.productCount) SKUs • \(depot.totalStock) units in stock")
+                                    Text("\(depot.productCount) SKUs • \(formatQty(depot.totalStock)) units in stock")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundColor(isSelected ? .brandEmerald : .slate600)
                                 }

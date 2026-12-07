@@ -89,7 +89,7 @@ struct AuthView: View {
                     // Segmented Login / Sign Up Switch
                     HStack(spacing: 4) {
                         authTabButton(title: "Sign In", index: 0)
-                        authTabButton(title: "Create Account", index: 1)
+                        authTabButton(title: "Create Company", index: 1)
                     }
                     .padding(4)
                     .background(Color.marketBg)
@@ -143,7 +143,7 @@ struct AuthView: View {
                 Text("Username")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.slate600)
-                TextField("e.g., operator1", text: $loginUsername)
+                TextField("e.g., sandeep, devendra, niramal", text: $loginUsername)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
                     .padding(12)
@@ -180,72 +180,13 @@ struct AuthView: View {
             }
             .buttonStyle(.plain)
             .disabled(isSubmitting)
-
-            // Quick Fill Demo Operator & Admin Credentials
-            VStack(alignment: .leading, spacing: 8) {
-                Text("QUICK TEST CREDENTIALS")
-                    .font(.system(size: 10, weight: .heavy))
-                    .foregroundColor(.slate600)
-
-                HStack(spacing: 8) {
-                    Button {
-                        loginUsername = "operator1"
-                        loginPassword = "WeldStock@2026"
-                        authError = nil
-                    } label: {
-                        Text("Fill Operator (operator1)")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.brandEmeraldDark)
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 9)
-                            .background(Color.brandEmeraldLight)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(Color.brandEmeraldBorder, lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        loginUsername = "admin"
-                        loginPassword = "WeldAdmin@2026"
-                        authError = nil
-                    } label: {
-                        Text("Admin (admin)")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.instamartOrange)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(Color.amberTint)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(Color.amberBorder, lineWidth: 1)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Text("Demo operator: operator1 / WeldStock@2026 • Admin: admin / WeldAdmin@2026")
-                    .font(.system(size: 11))
-                    .foregroundColor(.slate400)
-            }
-            .padding(12)
-            .background(Color.surfaceMuted)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.cardBorder, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
     private var registerForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             labeledInput(label: "Full Name *", placeholder: "e.g., Ramesh Kumar", text: $regFullName, autocap: .words, disableAutocorrection: false)
-            labeledInput(label: "Business / Depot Name (Optional)", placeholder: "e.g., Bharat Welding Hardware", text: $regBusinessName, autocap: .words, disableAutocorrection: false)
+            labeledInput(label: "Company / Account Name", placeholder: "e.g., Salasar Enterprises", text: $regBusinessName, autocap: .words, disableAutocorrection: false)
             labeledInput(label: "Username *", placeholder: "e.g., welder_amit", text: $regUsername, autocap: .never, disableAutocorrection: true)
             passwordField(label: "Password (min 6 chars) *", text: $regPassword)
 
@@ -260,7 +201,7 @@ struct AuthView: View {
                     if isSubmitting {
                         ProgressView().tint(.cardWhite)
                     }
-                    Text(isSubmitting ? "Creating Account..." : "Create Account & Enter")
+                    Text(isSubmitting ? "Creating Company..." : "Create Company & Enter")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundColor(.cardWhite)
                 }

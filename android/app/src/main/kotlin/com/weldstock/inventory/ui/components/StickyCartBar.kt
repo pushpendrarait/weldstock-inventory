@@ -61,7 +61,7 @@ fun StickyCartBar(
                     )
                 }
                 Text(
-                    text = "${cartState.distinctItemCount} ${if (cartState.distinctItemCount == 1) "item" else "items"} • ${cartState.totalUnits} units",
+                    text = "${cartState.distinctItemCount} ${if (cartState.distinctItemCount == 1) "item" else "items"} • ${com.weldstock.inventory.model.formatQty(cartState.totalUnits)} units",
                     color = CardWhite,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold

@@ -269,7 +269,7 @@ private fun LedgerTransactionCard(txn: TransactionRecord) {
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "${txn.txnType.shortLabel} (${txn.totalUnits})",
+                        text = "${txn.txnType.shortLabel} (${com.weldstock.inventory.model.formatQty(txn.totalUnits)})",
                         color = badgeColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -318,14 +318,14 @@ private fun LedgerTransactionCard(txn: TransactionRecord) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${line.productName} (${txn.txnType.symbol}${line.quantity} ${line.unit})",
+                            text = "${line.productName} (${txn.txnType.symbol}${com.weldstock.inventory.model.formatQty(line.quantity)} ${line.unit})",
                             color = Slate900,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "${line.stockBefore} → ${line.stockAfter}",
+                            text = "${com.weldstock.inventory.model.formatQty(line.stockBefore)} → ${com.weldstock.inventory.model.formatQty(line.stockAfter)}",
                             color = badgeColor,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold

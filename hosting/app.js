@@ -1,4 +1,4 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
 import {
   getAuth,
   onAuthStateChanged,
@@ -110,17 +110,22 @@ const state = {
   tab: "catalog", // catalog | cart | ledger | downloads
   authTab: "signin", // signin | signup
   user: null,
+  account: null,
   depots: [],
   selectedDepotId: localStorage.getItem("weldstock_depot_id") || "",
   categories: [],
   selectedCategoryId: "",
   products: [],
   depotStockMap: new Map(),
+  allDepotStockMap: new Map(),
   transactions: [],
   imageCache: new Map(),
   searchQuery: "",
   ledgerDepotFilter: "",
   ledgerTypeFilter: "",
+  ledgerMonthFilter: "",
+  ledgerSearchQuery: "",
+  ledgerLimit: 60,
   cart: {
     mode: null, // "ADD" | "SELL" | null
     items: new Map(), // productId -> quantity
@@ -130,6 +135,25 @@ const state = {
   pendingImageSize: 0,
   editingProductId: null,
 };
+
+function roundQty(raw) {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 10000) / 10000;
+}
+
+function fmtQty(raw) {
+  const r = roundQty(raw);
+  return Number.isInteger(r)
+    ? r.toLocaleString("en-IN")
+    : r.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+function parseQtyInput(raw, fallback = 0) {
+  const n = parseFloat(String(raw ?? "").trim());
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return roundQty(n);
+}
 
 function t(key) {
   return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
@@ -160,7 +184,11 @@ function isAdmin() {
 }
 
 function getStock(productId) {
-  return state.depotStockMap.get(productId) || 0;
+  return roundQty(state.depotStockMap.get(productId) || 0);
+}
+
+function accountId() {
+  return state.user?.accountId || "";
 }
 
 function activeDepot() {
@@ -229,40 +257,23 @@ async function checkCloudHealth() {
   renderDownloadsHealthPanel();
 }
 
-async function syncSystemStatusCount(deltaTxns = 0, deltaProducts = 0, deltaDepots = 0) {
-  if (!state.user) return;
-  try {
-    const ref = doc(db, "system", "status");
-    const snap = await getDoc(ref);
-    const prev = snap.exists() ? snap.data() : {};
-    await setDoc(
-      ref,
-      {
-        status: "UP",
-        database: "Cloud Firestore (Spark)",
-        depotsCount: state.depots.length || Math.max(0, (prev.depotsCount || 0) + deltaDepots),
-        categoriesCount: state.categories.length || prev.categoriesCount || 0,
-        productsCount: state.products.length || Math.max(0, (prev.productsCount || 0) + deltaProducts),
-        transactionsCount: Math.max(0, (prev.transactionsCount ?? state.transactions.length) + deltaTxns),
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    );
-    await checkCloudHealth();
-  } catch (_) {}
+async function syncSystemStatusCount() {
+  await checkCloudHealth();
 }
 
 // ---------- Data Loading ----------
 async function loadCatalog() {
-  if (!state.user) return;
+  const acctId = accountId();
+  if (!state.user || !acctId) return;
   const [depSnap, catSnap, prodSnap] = await Promise.all([
-    getDocs(query(collection(db, "depots"), where("active", "==", true))),
-    getDocs(collection(db, "categories")),
-    getDocs(query(collection(db, "products"), where("active", "==", true))),
+    getDocs(query(collection(db, "depots"), where("accountId", "==", acctId))),
+    getDocs(query(collection(db, "categories"), where("accountId", "==", acctId))),
+    getDocs(query(collection(db, "products"), where("accountId", "==", acctId))),
   ]);
 
   state.depots = depSnap.docs
     .map((d) => ({ depotId: d.id, ...d.data() }))
+    .filter((d) => d.active !== false)
     .sort((a, b) => (a.displayOrder || 99) - (b.displayOrder || 99));
 
   if (!state.depots.some((d) => d.depotId === state.selectedDepotId)) {
@@ -277,6 +288,7 @@ async function loadCatalog() {
 
   state.products = prodSnap.docs
     .map((d) => ({ productId: d.id, ...d.data() }))
+    .filter((p) => p.active !== false)
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
 
   await loadDepotStock();
@@ -286,19 +298,28 @@ async function loadCatalog() {
 
 async function loadDepotStock() {
   state.depotStockMap.clear();
-  if (!state.selectedDepotId) return;
+  state.allDepotStockMap.clear();
+  const acctId = accountId();
+  if (!acctId) return;
   const invSnap = await getDocs(
-    query(collection(db, "depot_inventory"), where("depotId", "==", state.selectedDepotId))
+    query(collection(db, "depot_inventory"), where("accountId", "==", acctId))
   );
   invSnap.forEach((d) => {
     const data = d.data();
-    state.depotStockMap.set(data.productId, Number(data.stockQuantity || 0));
+    const q = roundQty(data.stockQuantity || 0);
+    state.allDepotStockMap.set(`${data.depotId}__${data.productId}`, q);
+    if (data.depotId === state.selectedDepotId) {
+      state.depotStockMap.set(data.productId, q);
+    }
   });
 }
 
 async function loadTransactions() {
-  if (!state.user) return;
-  const snap = await getDocs(query(collection(db, "transactions"), limit(150)));
+  const acctId = accountId();
+  if (!state.user || !acctId) return;
+  const snap = await getDocs(
+    query(collection(db, "transactions"), where("accountId", "==", acctId))
+  );
   state.transactions = snap.docs
     .map((d) => ({ txnId: d.id, ...d.data() }))
     .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
@@ -342,22 +363,66 @@ async function handleRegister(fullName, businessName, usernameRaw, password) {
   if (!/^[a-z0-9_.-]{3,32}$/.test(cleanUser)) {
     throw new Error("Username must be 3-32 characters (letters, digits, ., _, -).");
   }
+  const cleanCompany = businessName.trim() || `${fullName.trim()}'s Company`;
   const email = `${cleanUser}@weldstock.app`;
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   const now = Date.now();
+  const newAccountId = `acct_${cred.user.uid}`;
   const profile = {
     uid: cred.user.uid,
     username: cleanUser,
     email,
     fullName: fullName.trim(),
-    businessName: businessName.trim() || null,
-    role: "ROLE_OPERATOR",
+    businessName: cleanCompany,
+    accountId: newAccountId,
+    role: "ROLE_ADMIN",
     active: true,
     createdAt: now,
     updatedAt: now,
   };
   await setDoc(doc(db, "users", cred.user.uid), profile);
+  const accountDoc = {
+    accountId: newAccountId,
+    name: cleanCompany,
+    code: cleanCompany.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 8) || "COMPANY",
+    location: "Primary Workspace",
+    active: true,
+    ownerUid: cred.user.uid,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await setDoc(doc(db, "accounts", newAccountId), accountDoc);
+  const initDepotId = `depot_${cred.user.uid.slice(0, 8)}_main`;
+  const initCatId = `cat_${cred.user.uid.slice(0, 8)}_general`;
+  const batch = writeBatch(db);
+  batch.set(doc(db, "depots", initDepotId), {
+    depotId: initDepotId,
+    accountId: newAccountId,
+    name: "Main Godown",
+    code: "MAIN-01",
+    location: cleanCompany,
+    defaultDepot: true,
+    displayOrder: 1,
+    active: true,
+    createdBy: cred.user.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(doc(db, "categories", initCatId), {
+    categoryId: initCatId,
+    accountId: newAccountId,
+    name: "Welding Consumables",
+    description: "Electrodes, filler wires, cutting wheels & spares",
+    iconKey: "electrode",
+    accentColorHex: "#0C831F",
+    displayOrder: 1,
+    createdBy: cred.user.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await batch.commit();
   state.user = profile;
+  state.account = accountDoc;
 }
 
 async function hydrateUserProfile(fbUser) {
@@ -367,12 +432,14 @@ async function hydrateUserProfile(fbUser) {
     state.user = snap.data();
   } else {
     const now = Date.now();
+    const newAccountId = `acct_${fbUser.uid}`;
     const fallback = {
       uid: fbUser.uid,
       username: emailToUsername(fbUser.email || fbUser.uid),
       email: fbUser.email || "",
       fullName: fbUser.displayName || emailToUsername(fbUser.email || "Operator"),
       businessName: "WeldStock Depot",
+      accountId: newAccountId,
       role: "ROLE_OPERATOR",
       active: true,
       createdAt: now,
@@ -380,6 +447,14 @@ async function hydrateUserProfile(fbUser) {
     };
     await setDoc(userRef, fallback);
     state.user = fallback;
+  }
+  if (state.user?.accountId) {
+    try {
+      const acctSnap = await getDoc(doc(db, "accounts", state.user.accountId));
+      state.account = acctSnap.exists() ? acctSnap.data() : { accountId: state.user.accountId, name: state.user.businessName || "WeldStock Inventory" };
+    } catch (_) {
+      state.account = { accountId: state.user.accountId, name: state.user.businessName || "WeldStock Inventory" };
+    }
   }
 }
 
@@ -391,8 +466,8 @@ function tryAddOrUpdateCart(productId, mode, deltaOrExact, isExact = false) {
     return;
   }
   state.cart.mode = mode;
-  const currentQty = state.cart.items.get(productId) || 0;
-  let nextQty = isExact ? deltaOrExact : currentQty + deltaOrExact;
+  const currentQty = roundQty(state.cart.items.get(productId) || 0);
+  let nextQty = isExact ? roundQty(deltaOrExact) : roundQty(currentQty + deltaOrExact);
   const available = getStock(productId);
 
   if (mode === "SELL") {
@@ -407,7 +482,7 @@ function tryAddOrUpdateCart(productId, mode, deltaOrExact, isExact = false) {
     state.cart.items.delete(productId);
     if (state.cart.items.size === 0) state.cart.mode = null;
   } else {
-    state.cart.items.set(productId, nextQty);
+    state.cart.items.set(productId, roundQty(nextQty));
   }
   renderCatalog();
   renderCartStickyBar();
@@ -471,24 +546,26 @@ async function submitCartCheckout(billNumber, challanNumber, comment) {
       if (!prodData || prodData.active === false) {
         throw new Error(`Product ${r.productId} is unavailable.`);
       }
-      const stockBefore = r.invSnap.exists() ? Number(r.invSnap.data().stockQuantity || 0) : 0;
-      if (mode === "SELL" && stockBefore < r.quantity) {
+      const qty = roundQty(r.quantity);
+      const stockBefore = r.invSnap.exists() ? roundQty(r.invSnap.data().stockQuantity || 0) : 0;
+      if (mode === "SELL" && stockBefore + 1e-6 < qty) {
         throw new Error(
-          `Insufficient stock in ${depot.name} for ${prodData.name}: available ${stockBefore}, requested ${r.quantity}`
+          `Insufficient stock in ${depot.name} for ${prodData.name}: available ${stockBefore}, requested ${qty}`
         );
       }
-      const stockAfter = mode === "ADD" ? stockBefore + r.quantity : stockBefore - r.quantity;
-      const delta = stockAfter - stockBefore;
-      const nextGlobal = Math.max(0, Number(prodData.totalGlobalStock || 0) + delta);
+      const stockAfter = roundQty(mode === "ADD" ? stockBefore + qty : Math.max(0, stockBefore - qty));
+      const delta = roundQty(stockAfter - stockBefore);
+      const nextGlobal = roundQty(Math.max(0, Number(prodData.totalGlobalStock || 0) + delta));
 
       tx.set(
         r.invRef,
         {
           inventoryId: r.invId,
+          accountId: accountId(),
           depotId: depot.depotId,
           productId: r.productId,
           stockQuantity: stockAfter,
-          minStockAlert: Number(prodData.minStockAlert || 10),
+          minStockAlert: roundQty(prodData.minStockAlert || 10),
           updatedAt: now,
         },
         { merge: true }
@@ -499,21 +576,23 @@ async function submitCartCheckout(billNumber, challanNumber, comment) {
         updatedAt: now,
       });
 
-      totalUnits += r.quantity;
+      totalUnits = roundQty(totalUnits + qty);
       txnItems.push({
         productId: r.productId,
         productName: prodData.name,
         categoryName: prodData.categoryName || "",
         sku: prodData.sku || "",
         unit: prodData.unit || "Units",
-        quantity: r.quantity,
+        quantity: qty,
         stockBefore,
         stockAfter,
       });
     }
 
+    const monthLbl = new Date(now).toLocaleString("en-IN", { month: "long", year: "numeric" });
     const txnPayload = {
       txnId,
+      accountId: accountId(),
       transactionCode: code,
       txnType: mode,
       depotId: depot.depotId,
@@ -521,6 +600,7 @@ async function submitCartCheckout(billNumber, challanNumber, comment) {
       billNumber: billNumber.trim(),
       challanNumber: challanNumber.trim(),
       comment: comment.trim() || null,
+      monthLabel: monthLbl,
       totalItems: txnItems.length,
       totalUnits,
       createdByUid: state.user.uid,
@@ -532,6 +612,7 @@ async function submitCartCheckout(billNumber, challanNumber, comment) {
     tx.set(doc(db, "transactions", txnId), txnPayload);
     tx.set(doc(db, "audit_logs", makeId("log")), {
       logId: makeId("audit"),
+      accountId: accountId(),
       action: `TRANSACTION_${mode}`,
       actorUid: state.user.uid,
       actorUsername: state.user.username,
@@ -622,6 +703,7 @@ async function saveProductForm(payload) {
     if (hasNewImg) {
       await setDoc(doc(db, "product_images", payload.editingProductId), {
         productId: payload.editingProductId,
+        accountId: accountId(),
         contentType: "image/jpeg",
         imageBase64: payload.imageBase64,
         sizeBytes: payload.imageSize,
@@ -631,11 +713,12 @@ async function saveProductForm(payload) {
     }
   } else {
     const productId = makeId("prod");
-    const opening = Math.max(0, payload.openingStock || 0);
+    const opening = roundQty(Math.max(0, payload.openingStock || 0));
     const hasImg = Boolean(payload.imageBase64);
 
     await setDoc(doc(db, "products", productId), {
       productId,
+      accountId: accountId(),
       categoryId: payload.categoryId,
       categoryName: cat ? cat.name : "",
       name: payload.name.trim(),
@@ -644,7 +727,7 @@ async function saveProductForm(payload) {
       brand: payload.brand.trim() || null,
       sizeSpec: payload.sizeSpec.trim() || null,
       unit: payload.unit.trim() || "Boxes",
-      minStockAlert: payload.minStockAlert,
+      minStockAlert: roundQty(payload.minStockAlert),
       totalGlobalStock: opening,
       hasImage: hasImg,
       active: true,
@@ -659,16 +742,18 @@ async function saveProductForm(payload) {
       const qty = depot && d.depotId === depot.depotId ? opening : 0;
       batch.set(doc(db, "depot_inventory", invId), {
         inventoryId: invId,
+        accountId: accountId(),
         depotId: d.depotId,
         productId,
         stockQuantity: qty,
-        minStockAlert: payload.minStockAlert,
+        minStockAlert: roundQty(payload.minStockAlert),
         updatedAt: now,
       });
     }
     if (hasImg) {
       batch.set(doc(db, "product_images", productId), {
         productId,
+        accountId: accountId(),
         contentType: "image/jpeg",
         imageBase64: payload.imageBase64,
         sizeBytes: payload.imageSize,
@@ -680,6 +765,7 @@ async function saveProductForm(payload) {
       const txnId = makeId("txn");
       batch.set(doc(db, "transactions", txnId), {
         txnId,
+        accountId: accountId(),
         transactionCode: `OPEN-${now.toString(36).toUpperCase().slice(-5)}`,
         txnType: "ADD",
         depotId: depot.depotId,
@@ -687,6 +773,7 @@ async function saveProductForm(payload) {
         billNumber: "OPENING",
         challanNumber: "INIT",
         comment: "Opening stock on product creation",
+        monthLabel: new Date(now).toLocaleString("en-IN", { month: "long", year: "numeric" }),
         totalItems: 1,
         totalUnits: opening,
         createdByUid: state.user.uid,
@@ -707,7 +794,7 @@ async function saveProductForm(payload) {
       });
     }
     await batch.commit();
-    await syncSystemStatusCount(opening > 0 ? 1 : 0, 1, 0);
+    await syncSystemStatusCount();
   }
 
   await Promise.all([loadCatalog(), loadTransactions()]);
@@ -737,7 +824,7 @@ async function deleteProductAdmin(product) {
   state.cart.items.delete(product.productId);
   if (state.cart.items.size === 0) state.cart.mode = null;
   await loadCatalog();
-  await syncSystemStatusCount(0, -1, 0);
+  await syncSystemStatusCount();
 }
 
 async function createDepotAdmin(name, code, location) {
@@ -751,6 +838,7 @@ async function createDepotAdmin(name, code, location) {
   const batch = writeBatch(db);
   batch.set(doc(db, "depots", depotId), {
     depotId,
+    accountId: accountId(),
     name: name.trim(),
     code: cleanCode,
     location: location.trim(),
@@ -765,10 +853,11 @@ async function createDepotAdmin(name, code, location) {
     const invId = `${depotId}__${p.productId}`;
     batch.set(doc(db, "depot_inventory", invId), {
       inventoryId: invId,
+      accountId: accountId(),
       depotId,
       productId: p.productId,
       stockQuantity: 0,
-      minStockAlert: Number(p.minStockAlert || 10),
+      minStockAlert: roundQty(p.minStockAlert || 10),
       updatedAt: now,
     });
   }
@@ -776,7 +865,7 @@ async function createDepotAdmin(name, code, location) {
   state.selectedDepotId = depotId;
   localStorage.setItem("weldstock_depot_id", depotId);
   await loadCatalog();
-  await syncSystemStatusCount(0, 0, 1);
+  await syncSystemStatusCount();
 }
 
 // ---------- Modals ----------
@@ -857,14 +946,14 @@ function showProductFormModal(product = null) {
       <div class="grid-2" style="gap:10px;">
         <div class="field">
           <label>Min Stock Alert *</label>
-          <input class="input" type="number" min="0" id="pfMinAlert" value="${Number(product?.minStockAlert ?? 15)}" required />
+          <input class="input" type="number" min="0" step="any" id="pfMinAlert" value="${roundQty(product?.minStockAlert ?? 15)}" required />
         </div>
         ${
           product
             ? ""
             : `<div class="field">
                 <label>Opening Stock (${escapeHtml(activeDepot()?.code || "")})</label>
-                <input class="input" type="number" min="0" id="pfOpening" value="0" />
+                <input class="input" type="number" min="0" step="any" id="pfOpening" value="0" />
               </div>`
         }
       </div>
@@ -911,9 +1000,9 @@ function showProductFormModal(product = null) {
           unit: document.getElementById("pfUnit").value,
           brand: document.getElementById("pfBrand").value,
           sizeSpec: document.getElementById("pfSpec").value,
-          minStockAlert: parseInt(document.getElementById("pfMinAlert").value || "15", 10),
+          minStockAlert: parseQtyInput(document.getElementById("pfMinAlert").value || "15", 15),
           openingStock: document.getElementById("pfOpening")
-            ? parseInt(document.getElementById("pfOpening").value || "0", 10)
+            ? parseQtyInput(document.getElementById("pfOpening").value || "0", 0)
             : 0,
           imageBase64: state.pendingImageBase64,
           imageSize: state.pendingImageSize,
@@ -976,15 +1065,22 @@ function showAddDepotModal() {
 function showProductDetailModal(product) {
   const stock = getStock(product.productId);
   const imgUrl = state.imageCache.get(product.productId);
+  const depotBreakdownHtml = state.depots
+    .map((d) => {
+      const q = roundQty(state.allDepotStockMap.get(`${d.depotId}__${product.productId}`) || 0);
+      return `<div class="kv-row"><span>Godown: ${escapeHtml(d.name)}</span><strong>${fmtQty(q)} ${escapeHtml(product.unit)}</strong></div>`;
+    })
+    .join("");
   const html = `
     ${imgUrl ? `<img src="${imgUrl}" style="width:100%;max-height:220px;object-fit:cover;border-radius:14px;margin-bottom:12px;" />` : ""}
     <div class="kv-list" style="margin-bottom:14px;">
       <div class="kv-row"><span>Category</span><strong>${escapeHtml(product.categoryName)}</strong></div>
       <div class="kv-row"><span>SKU</span><strong class="mono">${escapeHtml(product.sku)}</strong></div>
       <div class="kv-row"><span>Brand / Spec</span><strong>${escapeHtml([product.brand, product.sizeSpec].filter(Boolean).join(" • ") || "—")}</strong></div>
-      <div class="kv-row"><span>Active Depot Stock</span><strong>${stock} ${escapeHtml(product.unit)}</strong></div>
-      <div class="kv-row"><span>Global All-Depot Stock</span><strong>${Number(product.totalGlobalStock || 0)} ${escapeHtml(product.unit)}</strong></div>
-      <div class="kv-row"><span>Min Alert Threshold</span><strong>${Number(product.minStockAlert || 0)} ${escapeHtml(product.unit)}</strong></div>
+      <div class="kv-row"><span>Active Depot Stock</span><strong>${fmtQty(stock)} ${escapeHtml(product.unit)}</strong></div>
+      ${depotBreakdownHtml}
+      <div class="kv-row"><span>Global All-Godown Total</span><strong>${fmtQty(product.totalGlobalStock || 0)} ${escapeHtml(product.unit)}</strong></div>
+      <div class="kv-row"><span>Min Alert Threshold</span><strong>${fmtQty(product.minStockAlert || 0)} ${escapeHtml(product.unit)}</strong></div>
     </div>
     ${
       isAdmin()
@@ -1016,7 +1112,7 @@ function showReceiptModal(txn) {
       (i) =>
         `<div class="line-row">
            <span>${escapeHtml(i.productName)} (${escapeHtml(i.sku)})</span>
-           <strong>${i.stockBefore} → ${i.stockAfter} (${txn.txnType === "ADD" ? "+" : "-"}${i.quantity})</strong>
+           <strong>${fmtQty(i.stockBefore)} → ${fmtQty(i.stockAfter)} (${txn.txnType === "ADD" ? "+" : "-"}${fmtQty(i.quantity)})</strong>
          </div>`
     )
     .join("");
@@ -1042,6 +1138,113 @@ function showReceiptModal(txn) {
   });
 }
 
+async function showTeamModal() {
+  if (!isAdmin()) return;
+  const acctId = accountId();
+  let teamMembers = [];
+  try {
+    const snap = await getDocs(query(collection(db, "users"), where("accountId", "==", acctId)));
+    teamMembers = snap.docs.map((d) => d.data()).sort((a, b) => String(a.username).localeCompare(String(b.username)));
+  } catch (err) {
+    teamMembers = state.user ? [state.user] : [];
+  }
+  const rowsHtml = teamMembers
+    .map(
+      (u) => `<div class="kv-row">
+        <div>
+          <strong>${escapeHtml(u.fullName || u.username)}</strong>
+          <div style="font-size:12px;color:var(--slate-600);" class="mono">${escapeHtml(u.username)} • ${escapeHtml(u.email)}</div>
+        </div>
+        <span class="pill ${u.role === "ROLE_ADMIN" ? "warming" : "online"}">${u.role === "ROLE_ADMIN" ? "ADMIN" : "OPERATOR"}</span>
+      </div>`
+    )
+    .join("");
+  const html = `
+    <div style="margin-bottom:14px;">
+      <h4 style="font-size:14px;margin-bottom:8px;">Active Users — ${escapeHtml(state.account?.name || "Company")}</h4>
+      <div class="kv-list">${rowsHtml}</div>
+    </div>
+    <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+    <h4 style="font-size:14px;margin-bottom:8px;">Add Team User</h4>
+    <div id="teamErr" class="alert alert-error hidden"></div>
+    <form id="teamAddForm">
+      <div class="grid-2" style="gap:10px;">
+        <div class="field">
+          <label>Full Name *</label>
+          <input class="input" id="tmFull" placeholder="e.g. Rajesh" required />
+        </div>
+        <div class="field">
+          <label>Username *</label>
+          <input class="input" id="tmUser" placeholder="rajesh" required />
+        </div>
+      </div>
+      <div class="grid-2" style="gap:10px;">
+        <div class="field">
+          <label>Password (min 6) *</label>
+          <input class="input" type="password" id="tmPass" required />
+        </div>
+        <div class="field">
+          <label>Role *</label>
+          <select class="select" id="tmRole">
+            <option value="ROLE_OPERATOR">Operator (+ ADD / - SELL)</option>
+            <option value="ROLE_ADMIN">Admin (Full Access)</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button type="button" class="btn btn-outline" id="tmCloseBtn">Close</button>
+        <button type="submit" class="btn btn-primary" id="tmAddBtn">Create User</button>
+      </div>
+    </form>`;
+
+  openModal("Company Team Management", html, () => {
+    document.getElementById("tmCloseBtn").onclick = closeModal;
+    document.getElementById("teamAddForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("teamErr");
+      const btn = document.getElementById("tmAddBtn");
+      errBox.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Creating...";
+      try {
+        const cleanUser = document.getElementById("tmUser").value.trim().toLowerCase();
+        if (!/^[a-z0-9_.-]{3,32}$/.test(cleanUser)) {
+          throw new Error("Username must be 3-32 characters (letters, digits, ., _, -).");
+        }
+        const email = `${cleanUser}@weldstock.app`;
+        const secondaryApp = initializeApp(firebaseConfig, `teamWorker_${Date.now()}`);
+        const secAuth = getAuth(secondaryApp);
+        try {
+          const cred = await createUserWithEmailAndPassword(secAuth, email, document.getElementById("tmPass").value);
+          const now = Date.now();
+          await setDoc(doc(db, "users", cred.user.uid), {
+            uid: cred.user.uid,
+            username: cleanUser,
+            email,
+            fullName: document.getElementById("tmFull").value.trim(),
+            businessName: state.account?.name || state.user.businessName || "Salasar Enterprises",
+            accountId: acctId,
+            role: document.getElementById("tmRole").value,
+            active: true,
+            createdAt: now,
+            updatedAt: now,
+          });
+          await signOut(secAuth);
+        } finally {
+          await deleteApp(secondaryApp).catch(() => {});
+        }
+        closeModal();
+        showTeamModal();
+      } catch (ex) {
+        errBox.textContent = friendlyFirebaseError(ex);
+        errBox.classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = "Create User";
+      }
+    };
+  });
+}
+
 function showQuantityPrompt(product) {
   const mode = state.cart.mode || "ADD";
   const cur = state.cart.items.get(product.productId) || 1;
@@ -1050,7 +1253,7 @@ function showQuantityPrompt(product) {
     <form id="qtyForm">
       <div class="field">
         <label>${escapeHtml(product.name)} (${mode} quantity, ${escapeHtml(product.unit)})</label>
-        <input class="input" type="number" id="qfInput" min="0" max="${maxAllowed}" value="${cur}" required />
+        <input class="input" type="number" step="any" id="qfInput" min="0" max="${maxAllowed}" value="${cur}" required />
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;">
         <button type="button" class="btn btn-outline" id="qfCancel">Cancel</button>
@@ -1061,7 +1264,7 @@ function showQuantityPrompt(product) {
     document.getElementById("qfCancel").onclick = closeModal;
     document.getElementById("qtyForm").onsubmit = (e) => {
       e.preventDefault();
-      const val = parseInt(document.getElementById("qfInput").value || "0", 10);
+      const val = parseQtyInput(document.getElementById("qfInput").value || "0", 0);
       closeModal();
       tryAddOrUpdateCart(product.productId, mode, val, true);
     };
@@ -1070,6 +1273,19 @@ function showQuantityPrompt(product) {
 
 // ---------- Renderers ----------
 function renderAll() {
+  const brandTitle = document.getElementById("brandTitleText");
+  const brandMark = document.getElementById("brandMark");
+  if (state.user && (state.account?.name || state.user?.businessName)) {
+    const cname = state.account?.name || state.user.businessName;
+    if (brandTitle) brandTitle.textContent = cname;
+    if (brandMark) {
+      const words = String(cname).trim().split(/\s+/);
+      brandMark.textContent = words.length >= 2 ? (words[0][0] + words[1][0]).toUpperCase() : cname.slice(0, 2).toUpperCase();
+    }
+  } else {
+    if (brandTitle) brandTitle.textContent = "WeldStock Inventory";
+    if (brandMark) brandMark.textContent = "WS";
+  }
   document.getElementById("brandSubText").textContent = t("brandSub");
   document.getElementById("langToggleBtn").textContent = state.lang === "en" ? "हिन्दी" : "English";
 
@@ -1131,6 +1347,8 @@ function renderCatalog() {
   const addDepotBtn = document.getElementById("btnAddDepot");
   addDepotBtn.textContent = t("addDepot");
   addDepotBtn.classList.toggle("hidden", !isAdmin());
+  const manageTeamBtn = document.getElementById("btnManageTeam");
+  if (manageTeamBtn) manageTeamBtn.classList.toggle("hidden", !isAdmin());
   document.getElementById("btnAddProduct").textContent = t("addProduct");
   document.getElementById("searchInput").placeholder = t("searchPlaceholder");
 
@@ -1157,12 +1375,12 @@ function renderCatalog() {
   });
 
   // KPI strip
-  const totalUnits = state.products.reduce((acc, p) => acc + getStock(p.productId), 0);
-  const lowCount = state.products.filter((p) => getStock(p.productId) <= Number(p.minStockAlert || 0)).length;
+  const totalUnits = roundQty(state.products.reduce((acc, p) => acc + getStock(p.productId), 0));
+  const lowCount = state.products.filter((p) => getStock(p.productId) <= roundQty(p.minStockAlert || 0)).length;
   document.getElementById("kpiSkus").textContent = state.products.length;
-  document.getElementById("kpiUnits").textContent = totalUnits;
+  document.getElementById("kpiUnits").textContent = fmtQty(totalUnits);
   document.getElementById("kpiLow").textContent = lowCount;
-  document.getElementById("kpiTxns").textContent = state.transactions.length;
+  document.getElementById("kpiTxns").textContent = state.transactions.length.toLocaleString("en-IN");
   document.getElementById("kpiSkusLbl").textContent = t("kpiSkus");
   document.getElementById("kpiUnitsLbl").textContent = t("kpiUnits");
   document.getElementById("kpiLowLbl").textContent = t("kpiLow");
@@ -1173,7 +1391,7 @@ function renderCatalog() {
   for (const p of state.products) {
     const prev = countsByCat.get(p.categoryId) || { skus: 0, units: 0 };
     prev.skus += 1;
-    prev.units += getStock(p.productId);
+    prev.units = roundQty(prev.units + getStock(p.productId));
     countsByCat.set(p.categoryId, prev);
   }
 
@@ -1181,7 +1399,7 @@ function renderCatalog() {
     `<button type="button" class="cat-card ${!state.selectedCategoryId ? "active" : ""}" data-cat-filter="">
        <div class="cat-icon" style="background:var(--emerald);">📦</div>
        <div class="cat-name">${t("allCategories")}</div>
-       <div class="cat-meta">${state.products.length} SKUs • ${totalUnits} units</div>
+       <div class="cat-meta">${state.products.length} SKUs • ${fmtQty(totalUnits)} units</div>
      </button>` +
     state.categories
       .map((c) => {
@@ -1192,7 +1410,7 @@ function renderCatalog() {
         }" data-cat-filter="${escapeHtml(c.categoryId)}">
           <div class="cat-icon" style="background:${escapeHtml(c.accentColorHex || "#0C831F")};">${icon}</div>
           <div class="cat-name">${escapeHtml(c.name)}</div>
-          <div class="cat-meta">${stats.skus} SKUs • ${stats.units} units</div>
+          <div class="cat-meta">${stats.skus} SKUs • ${fmtQty(stats.units)} units</div>
         </button>`;
       })
       .join("");
@@ -1250,7 +1468,7 @@ function renderCatalog() {
         <div class="product-thumb" data-detail-id="${escapeHtml(p.productId)}">
           ${thumbImg}
           <div data-prod-placeholder="${escapeHtml(p.productId)}" class="${cachedImg ? "hidden" : ""}" style="font-size:34px;">📦</div>
-          <span class="stock-badge ${badgeCls}">${stock} ${escapeHtml(p.unit)}</span>
+          <span class="stock-badge ${badgeCls}">${fmtQty(stock)} ${escapeHtml(p.unit)}</span>
         </div>
         <div class="product-title" data-detail-id="${escapeHtml(p.productId)}">${escapeHtml(p.name)}</div>
         <div class="product-sub">${escapeHtml([p.brand, p.sizeSpec].filter(Boolean).join(" • ") || p.categoryName)}</div>
@@ -1292,9 +1510,9 @@ function renderCartStickyBar() {
     bar.classList.add("hidden");
     return;
   }
-  const units = Array.from(state.cart.items.values()).reduce((a, b) => a + b, 0);
+  const units = roundQty(Array.from(state.cart.items.values()).reduce((a, b) => a + b, 0));
   bar.className = `sticky-cart ${state.cart.mode === "SELL" ? "sell" : "add"}`;
-  document.getElementById("stickySummary").textContent = `${state.cart.mode} Batch • ${state.cart.items.size} items (${units} units)`;
+  document.getElementById("stickySummary").textContent = `${state.cart.mode} Batch • ${state.cart.items.size} items (${fmtQty(units)} units)`;
   document.getElementById("stickyReviewBtn").onclick = () => {
     state.tab = "cart";
     renderAll();
@@ -1326,16 +1544,16 @@ function renderCartView() {
   for (const [productId, qty] of state.cart.items.entries()) {
     const p = state.products.find((x) => x.productId === productId);
     if (!p) continue;
-    totalUnits += qty;
+    totalUnits = roundQty(totalUnits + qty);
     const stock = getStock(productId);
     rowsHtml += `<div class="kv-row" style="align-items:center;">
       <div>
         <strong>${escapeHtml(p.name)}</strong>
-        <div style="font-size:12px;color:var(--slate-600);">${escapeHtml(p.sku)} • In Depot: ${stock} ${escapeHtml(p.unit)}</div>
+        <div style="font-size:12px;color:var(--slate-600);">${escapeHtml(p.sku)} • In Depot: ${fmtQty(stock)} ${escapeHtml(p.unit)}</div>
       </div>
       <div class="stepper ${mode === "SELL" ? "sell" : "add"}" style="min-width:130px;margin:0;">
         <button type="button" data-cart-dec="${escapeHtml(productId)}">−</button>
-        <span>${qty}</span>
+        <span>${fmtQty(qty)}</span>
         <button type="button" data-cart-inc="${escapeHtml(productId)}">+</button>
       </div>
     </div>`;
@@ -1347,7 +1565,7 @@ function renderCartView() {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
           <div>
             <h3>${mode === "ADD" ? "Stock-In Batch (ADD)" : "Dispatch Batch (SELL)"}</h3>
-            <div style="font-size:12px;color:var(--slate-600);">Depot: ${escapeHtml(depot?.name || "")} • ${totalUnits} total units</div>
+            <div style="font-size:12px;color:var(--slate-600);">Depot: ${escapeHtml(depot?.name || "")} • ${fmtQty(totalUnits)} total units</div>
           </div>
           <button type="button" class="btn btn-outline btn-sm" id="btnClearCart">${t("clearCart")}</button>
         </div>
@@ -1411,35 +1629,66 @@ function renderCartView() {
 
 function renderLedger() {
   const depotFilter = document.getElementById("ledgerDepotFilter");
-  if (depotFilter && depotFilter.options.length <= 1) {
+  if (depotFilter) {
+    const prevVal = state.ledgerDepotFilter;
+    depotFilter.innerHTML = `<option value="">All Depots</option>`;
     for (const d of state.depots) {
       const opt = document.createElement("option");
       opt.value = d.depotId;
       opt.textContent = `${d.code} • ${d.name}`;
       depotFilter.appendChild(opt);
     }
+    depotFilter.value = prevVal;
   }
 
-  const list = document.getElementById("ledgerList");
+  const monthFilter = document.getElementById("ledgerMonthFilter");
+  if (monthFilter) {
+    const months = Array.from(new Set(state.transactions.map((t) => t.monthLabel).filter(Boolean)));
+    const prevM = state.ledgerMonthFilter;
+    monthFilter.innerHTML = `<option value="">All Months</option>`;
+    for (const m of months) {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      monthFilter.appendChild(opt);
+    }
+    monthFilter.value = prevM;
+  }
+
+  const q = state.ledgerSearchQuery.trim().toLowerCase();
   const filtered = state.transactions.filter((tx) => {
     if (state.ledgerDepotFilter && tx.depotId !== state.ledgerDepotFilter) return false;
     if (state.ledgerTypeFilter && tx.txnType !== state.ledgerTypeFilter) return false;
-    return true;
+    if (state.ledgerMonthFilter && tx.monthLabel !== state.ledgerMonthFilter) return false;
+    if (!q) return true;
+    const itemMatch = Array.isArray(tx.items) && tx.items.some((i) =>
+      `${i.productName || ""} ${i.sku || ""}`.toLowerCase().includes(q)
+    );
+    return itemMatch || [tx.billNumber, tx.challanNumber, tx.comment, tx.partyName, tx.transactionCode, tx.depotName]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
   });
 
+  const sub = document.getElementById("ledgerCountSub");
+  if (sub) {
+    sub.textContent = `Showing ${Math.min(filtered.length, state.ledgerLimit)} of ${filtered.length} matching transactions (${state.transactions.length} total)`;
+  }
+
+  const list = document.getElementById("ledgerList");
   if (filtered.length === 0) {
-    list.innerHTML = `<div class="card" style="text-align:center;color:var(--slate-600);padding:32px;">No stock movement transactions recorded yet.</div>`;
+    list.innerHTML = `<div class="card" style="text-align:center;color:var(--slate-600);padding:32px;">No matching stock movement transactions found.</div>`;
     return;
   }
 
-  list.innerHTML = filtered
+  const visible = filtered.slice(0, state.ledgerLimit);
+  const cardsHtml = visible
     .map((tx) => {
       const itemsHtml = (tx.items || [])
         .map(
           (i) =>
             `<div class="line-row">
               <span>${escapeHtml(i.productName)} (${escapeHtml(i.sku)})</span>
-              <strong>${tx.txnType === "ADD" ? "+" : "-"}${i.quantity} ${escapeHtml(i.unit)} (${i.stockBefore} → ${i.stockAfter})</strong>
+              <strong>${tx.txnType === "ADD" ? "+" : "-"}${fmtQty(i.quantity)} ${escapeHtml(i.unit)} (${fmtQty(i.stockBefore)} → ${fmtQty(i.stockAfter)})</strong>
             </div>`
         )
         .join("");
@@ -1457,22 +1706,38 @@ function renderLedger() {
         </div>
         <div style="font-size:13px;color:var(--slate-600);">
           Bill: <strong>${escapeHtml(tx.billNumber)}</strong> • Challan: <strong>${escapeHtml(tx.challanNumber)}</strong>
+          ${tx.monthLabel ? ` • <span>${escapeHtml(tx.monthLabel)}</span>` : ""}
           ${tx.comment ? ` • Note: <em>${escapeHtml(tx.comment)}</em>` : ""}
         </div>
         <div class="line-items">${itemsHtml}</div>
       </article>`;
     })
     .join("");
+
+  const moreBtn = filtered.length > state.ledgerLimit
+    ? `<div style="text-align:center;padding:8px 0;">
+         <button type="button" class="btn btn-outline" id="btnLedgerLoadMore">Show 60 More (${filtered.length - state.ledgerLimit} remaining)</button>
+       </div>`
+    : "";
+
+  list.innerHTML = cardsHtml + moreBtn;
+  const loadMoreEl = document.getElementById("btnLedgerLoadMore");
+  if (loadMoreEl) {
+    loadMoreEl.onclick = () => {
+      state.ledgerLimit += 60;
+      renderLedger();
+    };
+  }
 }
 
 function renderDownloadsHealthPanel() {
   const s = state.cloudStatus;
   document.querySelectorAll("[data-cloud-counts]").forEach((el) => {
-    el.textContent = s
-      ? `${s.depotsCount ?? state.depots.length ?? 3} Depots • ${s.categoriesCount ?? state.categories.length ?? 6} Categories • ${
-          s.productsCount ?? state.products.length ?? 19
-        } SKUs • ${s.transactionsCount ?? state.transactions.length ?? 0} Txns`
-      : "Checking...";
+    if (state.user) {
+      el.textContent = `${state.depots.length} Godowns • ${state.categories.length} Categories • ${state.products.length} SKUs • ${state.transactions.length} Txns`;
+    } else {
+      el.textContent = s?.status === "UP" ? "Connected (Sign in to view company workspace)" : "Checking...";
+    }
   });
   document.querySelectorAll("[data-cloud-latency]").forEach((el) => {
     el.textContent = s?.latencyMs ? `${s.latencyMs} ms` : "—";
@@ -1501,8 +1766,8 @@ function renderDownloadsPortal(targetId) {
           </a>
         </div>
         <div class="kv-list">
-          <div class="kv-row"><span>APK Version</span><strong class="mono" data-apk-ver>v1.2.0-qa (11.82 MB)</strong></div>
-          <div class="kv-row"><span>APK SHA-256</span><strong class="mono" style="font-size:11px;word-break:break-all;" data-apk-sha>87f8f079420b21b262a81945019241bc22b8ad4cdcd017491a45a1194b94b866</strong></div>
+          <div class="kv-row"><span>APK Version</span><strong class="mono" data-apk-ver>v2.0.0-salasar (11.82 MB)</strong></div>
+          <div class="kv-row"><span>APK SHA-256</span><strong class="mono" style="font-size:11px;word-break:break-all;" data-apk-sha>b2bf9a7b26a44dfdb17ffb392694e6939e65c4c3df81812386673faadf228088</strong></div>
         </div>
       </section>
       <section class="card">
@@ -1548,13 +1813,6 @@ function initUiBindings() {
     document.getElementById("authTabSignIn").classList.remove("active");
     document.getElementById("authTabSignUp").classList.add("active");
   };
-
-  document.querySelectorAll("[data-quick-user]").forEach((btn) => {
-    btn.onclick = () => {
-      document.getElementById("loginUser").value = btn.dataset.quickUser;
-      document.getElementById("loginPass").value = btn.dataset.quickPass;
-    };
-  });
 
   document.getElementById("signInForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -1610,16 +1868,36 @@ function initUiBindings() {
 
   document.getElementById("btnAddProduct").onclick = () => showProductFormModal(null);
   document.getElementById("btnAddDepot").onclick = showAddDepotModal;
+  const btnManageTeam = document.getElementById("btnManageTeam");
+  if (btnManageTeam) btnManageTeam.onclick = showTeamModal;
   document.getElementById("btnRefreshAll").onclick = () => Promise.all([loadCatalog(), loadTransactions()]);
 
   document.getElementById("ledgerDepotFilter").onchange = (e) => {
     state.ledgerDepotFilter = e.target.value;
+    state.ledgerLimit = 60;
     renderLedger();
   };
   document.getElementById("ledgerTypeFilter").onchange = (e) => {
     state.ledgerTypeFilter = e.target.value;
+    state.ledgerLimit = 60;
     renderLedger();
   };
+  const monthFilterEl = document.getElementById("ledgerMonthFilter");
+  if (monthFilterEl) {
+    monthFilterEl.onchange = (e) => {
+      state.ledgerMonthFilter = e.target.value;
+      state.ledgerLimit = 60;
+      renderLedger();
+    };
+  }
+  const ledgerSearchEl = document.getElementById("ledgerSearchInput");
+  if (ledgerSearchEl) {
+    ledgerSearchEl.oninput = (e) => {
+      state.ledgerSearchQuery = e.target.value;
+      state.ledgerLimit = 60;
+      renderLedger();
+    };
+  }
 }
 
 initUiBindings();
@@ -1628,8 +1906,11 @@ checkCloudHealth();
 onAuthStateChanged(auth, async (fbUser) => {
   if (!fbUser) {
     state.user = null;
+    state.account = null;
     state.depots = [];
     state.products = [];
+    state.depotStockMap.clear();
+    state.allDepotStockMap.clear();
     state.transactions = [];
     state.cart.items.clear();
     state.cart.mode = null;

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weldstock.inventory.model.CartMode
 import com.weldstock.inventory.model.Product
+import com.weldstock.inventory.model.formatQty
 import com.weldstock.inventory.ui.theme.*
 import com.weldstock.inventory.util.ProductImageCache
 
@@ -30,7 +31,7 @@ fun ProductCard(
     product: Product,
     categoryIconKey: String,
     categoryAccentHex: String,
-    cartQuantity: Int,
+    cartQuantity: Double,
     activeCartMode: CartMode?,
     imageCache: ProductImageCache,
     onCardClick: () -> Unit,
@@ -152,13 +153,13 @@ fun ProductCard(
                                 AmberTint,
                                 AmberBorder,
                                 InstamartOrange,
-                                "Low Stock: ${product.stockQuantity} ${product.unit}"
+                                "Low Stock: ${formatQty(product.stockQuantity)} ${product.unit}"
                             )
                             else -> StockVisual(
                                 BrandEmeraldLight,
                                 BrandEmeraldBorder,
                                 BrandEmeraldDark,
-                                "In Stock: ${product.stockQuantity} ${product.unit}"
+                                "In Stock: ${formatQty(product.stockQuantity)} ${product.unit}"
                             )
                         }
 
@@ -232,7 +233,7 @@ fun ProductCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "${activeCartMode.symbol}$cartQuantity ${product.unit}",
+                                text = "${activeCartMode.symbol}${formatQty(cartQuantity)} ${product.unit}",
                                 color = CardWhite,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold

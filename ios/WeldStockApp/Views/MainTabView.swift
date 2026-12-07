@@ -330,7 +330,7 @@ struct MainTabView: View {
                 selectedCategoryFilter = created.categoryId
                 browsingCategoryProducts = true
                 selectedTab = 0
-                appStore.showToast("Added \"\(created.name)\" (\(created.stockQuantity) \(created.unit))")
+                appStore.showToast("Added \"\(created.name)\" (\(formatQty(created.stockQuantity)) \(created.unit))")
             }
             .environmentObject(appStore)
 
@@ -341,7 +341,7 @@ struct MainTabView: View {
                 productToEdit: prod,
                 activeDepotName: appStore.selectedDepot?.name
             ) { updated, _ in
-                appStore.showToast("Updated \"\(updated.name)\" (\(updated.stockQuantity) \(updated.unit))")
+                appStore.showToast("Updated \"\(updated.name)\" (\(formatQty(updated.stockQuantity)) \(updated.unit))")
             }
             .environmentObject(appStore)
 

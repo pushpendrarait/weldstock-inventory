@@ -32,7 +32,7 @@ fun CartCheckoutScreen(
     repository: InventoryRepository,
     activeDepotName: String? = null,
     onBrowseCategories: () -> Unit,
-    onUpdateQuantity: (String, Int) -> Unit,
+    onUpdateQuantity: (String, Double) -> Unit,
     onRemoveItem: (String) -> Unit,
     onQuantityBadgeClick: (CartItem) -> Unit,
     onSwitchModeUniformly: (CartMode) -> Unit,
@@ -94,7 +94,7 @@ fun CartCheckoutScreen(
     val modeColor = if (activeMode == CartMode.ADD) BrandEmerald else SellCrimson
     val stockViolations = remember(cartState) {
         if (activeMode == CartMode.SELL) {
-            cartState.itemList.filter { it.quantity > it.product.stockQuantity }
+            cartState.itemList.filter { it.quantity > it.product.stockQuantity + 1e-6 }
         } else {
             emptyList()
         }
@@ -133,7 +133,7 @@ fun CartCheckoutScreen(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "${cartState.distinctItemCount} product(s) • ${cartState.totalUnits} total units",
+                                text = "${cartState.distinctItemCount} product(s) • ${com.weldstock.inventory.model.formatQty(cartState.totalUnits)} total units",
                                 color = Slate600,
                                 fontSize = 12.sp
                             )
@@ -231,11 +231,11 @@ fun CartCheckoutScreen(
 
         // Line Items
         items(cartState.itemList, key = { it.product.productId }) { item ->
-            val exceedsStock = activeMode == CartMode.SELL && item.quantity > item.product.stockQuantity
+            val exceedsStock = activeMode == CartMode.SELL && item.quantity > item.product.stockQuantity + 1e-6
             val projectedStock = if (activeMode == CartMode.ADD) {
-                item.product.stockQuantity + item.quantity
+                com.weldstock.inventory.model.roundQty(item.product.stockQuantity + item.quantity)
             } else {
-                (item.product.stockQuantity - item.quantity).coerceAtLeast(0)
+                com.weldstock.inventory.model.roundQty(item.product.stockQuantity - item.quantity).coerceAtLeast(0.0)
             }
 
             Card(
@@ -266,7 +266,7 @@ fun CartCheckoutScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Stock: ${item.product.stockQuantity} → $projectedStock ${item.product.unit}",
+                                text = "Stock: ${com.weldstock.inventory.model.formatQty(item.product.stockQuantity)} → ${com.weldstock.inventory.model.formatQty(projectedStock)} ${item.product.unit}",
                                 color = if (exceedsStock) SellCrimson else BrandEmeraldDark,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -297,7 +297,7 @@ fun CartCheckoutScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clickable { onUpdateQuantity(item.product.productId, item.quantity - 1) }
+                                    .clickable { onUpdateQuantity(item.product.productId, com.weldstock.inventory.model.roundQty(item.quantity - 1.0)) }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text("−", color = modeColor, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
@@ -308,7 +308,7 @@ fun CartCheckoutScreen(
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = "${activeMode.symbol}${item.quantity} ${item.product.unit}",
+                                    text = "${activeMode.symbol}${com.weldstock.inventory.model.formatQty(item.quantity)} ${item.product.unit}",
                                     color = Slate900,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
@@ -316,7 +316,7 @@ fun CartCheckoutScreen(
                             }
                             Box(
                                 modifier = Modifier
-                                    .clickable { onUpdateQuantity(item.product.productId, item.quantity + 1) }
+                                    .clickable { onUpdateQuantity(item.product.productId, com.weldstock.inventory.model.roundQty(item.quantity + 1.0)) }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text("+", color = modeColor, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
@@ -417,7 +417,7 @@ fun CartCheckoutScreen(
                                     return@Button
                                 }
                                 stockViolations.isNotEmpty() -> {
-                                    checkoutError = "Reduce quantity for ${stockViolations.first().product.name} to <= ${stockViolations.first().product.stockQuantity}"
+                                    checkoutError = "Reduce quantity for ${stockViolations.first().product.name} to <= ${com.weldstock.inventory.model.formatQty(stockViolations.first().product.stockQuantity)}"
                                     return@Button
                                 }
                             }
@@ -507,7 +507,7 @@ fun TransactionReceiptDialog(
                 HorizontalDivider(color = CardBorder)
                 receipt.items.forEach { item ->
                     Text(
-                        text = "• ${item.productName}: ${receipt.txnType.symbol}${item.quantity} ${item.unit} (${item.stockBefore} → ${item.stockAfter})",
+                        text = "• ${item.productName}: ${receipt.txnType.symbol}${com.weldstock.inventory.model.formatQty(item.quantity)} ${item.unit} (${com.weldstock.inventory.model.formatQty(item.stockBefore)} → ${com.weldstock.inventory.model.formatQty(item.stockAfter)})",
                         color = Slate600,
                         fontSize = 12.sp
                     )

@@ -192,7 +192,7 @@ struct LedgerView: View {
 
                 Spacer()
 
-                Text("\(txn.txnType.shortLabel) (\(txn.totalUnits))")
+                Text("\(txn.txnType.shortLabel) (\(formatQty(txn.totalUnits)))")
                     .font(.system(size: 11, weight: .heavy))
                     .foregroundColor(badgeColor)
                     .padding(.horizontal, 8)
@@ -230,11 +230,11 @@ struct LedgerView: View {
                 Divider().overlay(Color.cardBorder)
                 ForEach(txn.items) { line in
                     HStack {
-                        Text("\(line.productName) (\(txn.txnType.symbol)\(line.quantity) \(line.unit))")
+                        Text("\(line.productName) (\(txn.txnType.symbol)\(formatQty(line.quantity)) \(line.unit))")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(.slate900)
                         Spacer()
-                        Text("\(line.stockBefore) → \(line.stockAfter)")
+                        Text("\(formatQty(line.stockBefore)) → \(formatQty(line.stockAfter))")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundColor(badgeColor)
                     }

@@ -16,6 +16,14 @@ enum FirestoreField: Equatable, Sendable {
         return .null
     }
 
+    static func num(_ value: Double) -> FirestoreField {
+        let r = roundQty(value)
+        if abs(r - Double(Int64(r))) < 1e-9 {
+            return .int(Int64(r))
+        }
+        return .double(r)
+    }
+
     func toJsonObject() -> [String: Any] {
         switch self {
         case .null:
@@ -97,6 +105,15 @@ enum FirestoreValue: Equatable, Sendable {
         }
     }
 
+    var doubleValue: Double? {
+        switch self {
+        case .double(let d): return d
+        case .int(let i): return Double(i)
+        case .string(let s): return Double(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        default: return nil
+        }
+    }
+
     var arrayValue: [FirestoreValue]? {
         if case .array(let a) = self { return a }
         return nil
@@ -115,6 +132,7 @@ enum FirestoreValue: Equatable, Sendable {
         if let iv = raw["integerValue"] as? String, let parsed = Int64(iv) { return .int(parsed) }
         if let ivNum = raw["integerValue"] as? NSNumber { return .int(ivNum.int64Value) }
         if let dv = raw["doubleValue"] as? NSNumber { return .double(dv.doubleValue) }
+        if let dvStr = raw["doubleValue"] as? String, let parsed = Double(dvStr) { return .double(parsed) }
         if let ts = raw["timestampValue"] as? String {
             let f = ISO8601DateFormatter()
             f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -265,9 +283,9 @@ final class FirestoreRestClient: @unchecked Sendable {
                 runtime: "Cloud Firestore Native + Firebase Auth",
                 database: f["database"]?.nonBlankString ?? "Cloud Firestore (Spark)",
                 dbConnected: true,
-                depotsCount: f["depotsCount"]?.intValue ?? 3,
-                categoriesCount: f["categoriesCount"]?.intValue ?? 6,
-                productsCount: f["productsCount"]?.intValue ?? 19,
+                depotsCount: f["depotsCount"]?.intValue ?? 0,
+                categoriesCount: f["categoriesCount"]?.intValue ?? 0,
+                productsCount: f["productsCount"]?.intValue ?? 0,
                 transactionsCount: f["transactionsCount"]?.intValue ?? 0,
                 latencyMs: latencyMs,
                 url: "firebase://\(projectId)",
@@ -385,7 +403,13 @@ final class FirestoreRestClient: @unchecked Sendable {
 
         let now = nowMs()
         let biz = businessName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanBiz = (biz?.isEmpty == false) ? biz : nil
+        let cleanBiz = (biz?.isEmpty == false) ? biz! : "\(cleanName)'s Company"
+        let accountId = "acct_\(uid)"
+        let acctCode = String(
+            cleanBiz.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(8)
+        )
+        let resolvedAcctCode = acctCode.isEmpty ? "COMPANY" : acctCode
+
         _ = try await patchDoc(
             relativePath: "users/\(uid)",
             fields: [
@@ -393,11 +417,66 @@ final class FirestoreRestClient: @unchecked Sendable {
                 "username": .string(cleanUser),
                 "email": .string(email),
                 "fullName": .string(cleanName),
-                "businessName": .optionalString(cleanBiz),
-                "role": .string("ROLE_OPERATOR"),
+                "businessName": .string(cleanBiz),
+                "accountId": .string(accountId),
+                "role": .string("ROLE_ADMIN"),
                 "active": .bool(true),
                 "createdAt": .int(now),
                 "updatedAt": .int(now)
+            ],
+            token: idToken
+        )
+
+        _ = try await patchDoc(
+            relativePath: "accounts/\(accountId)",
+            fields: [
+                "accountId": .string(accountId),
+                "name": .string(cleanBiz),
+                "code": .string(resolvedAcctCode),
+                "location": .string("Primary Workspace"),
+                "active": .bool(true),
+                "ownerUid": .string(uid),
+                "createdAt": .int(now),
+                "updatedAt": .int(now)
+            ],
+            token: idToken
+        )
+
+        let initDepotId = "depot_\(String(uid.prefix(8)))_main"
+        let initCatId = "cat_\(String(uid.prefix(8)))_general"
+        try await commitWrites(
+            [
+                buildUpdateWrite(
+                    relativePath: "depots/\(initDepotId)",
+                    fields: [
+                        "depotId": .string(initDepotId),
+                        "accountId": .string(accountId),
+                        "name": .string("Main Godown"),
+                        "code": .string("MAIN-01"),
+                        "location": .string(cleanBiz),
+                        "defaultDepot": .bool(true),
+                        "displayOrder": .int(1),
+                        "active": .bool(true),
+                        "createdBy": .string(uid),
+                        "createdAt": .int(now),
+                        "updatedAt": .int(now)
+                    ]
+                ),
+                buildUpdateWrite(
+                    relativePath: "categories/\(initCatId)",
+                    fields: [
+                        "categoryId": .string(initCatId),
+                        "accountId": .string(accountId),
+                        "name": .string("Welding Consumables"),
+                        "description": .string("Electrodes, filler wires, cutting wheels & spares"),
+                        "iconKey": .string("electrode"),
+                        "accentColorHex": .string("#0C831F"),
+                        "displayOrder": .int(1),
+                        "createdBy": .string(uid),
+                        "createdAt": .int(now),
+                        "updatedAt": .int(now)
+                    ]
+                )
             ],
             token: idToken
         )
@@ -407,7 +486,8 @@ final class FirestoreRestClient: @unchecked Sendable {
             username: cleanUser,
             fullName: cleanName,
             businessName: cleanBiz,
-            role: "ROLE_OPERATOR",
+            accountId: accountId,
+            role: "ROLE_ADMIN",
             refreshToken: rToken,
             tokenExpiresAtMs: expMs
         )
@@ -433,31 +513,32 @@ final class FirestoreRestClient: @unchecked Sendable {
 
     func fetchDepots() async throws -> [Depot] {
         let token = try await ensureFreshToken()
-        let depotDocs = try await listCollection("depots", token: token)
+        let acctId = try await resolveAccountId(token: token)
+        let depotDocs = try await listCollection("depots", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
-        let prodDocs = try await listCollection("products", token: token)
+        let prodDocs = try await listCollection("products", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
-        let invDocs = try await listCollection("depot_inventory", token: token)
+        let invDocs = try await listCollection("depot_inventory", token: token, accountId: acctId)
 
-        var invMap: [String: Int] = [:]
+        var invMap: [String: Double] = [:]
         invMap.reserveCapacity(invDocs.count)
         for inv in invDocs {
             if let dId = inv.fields["depotId"]?.stringValue,
                let pId = inv.fields["productId"]?.stringValue {
-                invMap["\(dId)::\(pId)"] = inv.fields["stockQuantity"]?.intValue ?? 0
+                invMap["\(dId)::\(pId)"] = roundQty(inv.fields["stockQuantity"]?.doubleValue ?? 0.0)
             }
         }
 
         return depotDocs.map { doc in
             let dId = doc.fields["depotId"]?.nonBlankString ?? doc.docId
-            var totalStock = 0
+            var totalStock = 0.0
             var lowCount = 0
             for p in prodDocs {
                 let pId = p.fields["productId"]?.nonBlankString ?? p.docId
-                let stock = invMap["\(dId)::\(pId)"] ?? 0
-                let minAlert = p.fields["minStockAlert"]?.intValue ?? 10
-                totalStock += stock
-                if stock <= minAlert { lowCount += 1 }
+                let stock = invMap["\(dId)::\(pId)"] ?? 0.0
+                let minAlert = roundQty(p.fields["minStockAlert"]?.doubleValue ?? 10.0)
+                totalStock = roundQty(totalStock + stock)
+                if stock <= minAlert + 1e-9 { lowCount += 1 }
             }
             return Depot(
                 depotId: dId,
@@ -480,11 +561,12 @@ final class FirestoreRestClient: @unchecked Sendable {
 
     func createDepot(name: String, code: String?, location: String?) async throws -> Depot {
         let token = try await ensureFreshToken()
+        let acctId = try await resolveAccountId(token: token)
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanName.count >= 2 else {
             throw WeldApiError(statusCode: 400, errorCode: "VALIDATION_ERROR", message: "Depot name is required")
         }
-        let existing = try await listCollection("depots", token: token)
+        let existing = try await listCollection("depots", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
         let fallbackCode = String(
             cleanName.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(4)
@@ -503,7 +585,7 @@ final class FirestoreRestClient: @unchecked Sendable {
         let resolvedLoc = (cleanLoc?.isEmpty == false) ? cleanLoc! : "Maharashtra Industrial Hub"
         let order = existing.count + 1
 
-        let activeProds = try await listCollection("products", token: token)
+        let activeProds = try await listCollection("products", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
 
         var writes: [[String: Any]] = []
@@ -511,6 +593,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             relativePath: "depots/\(depotId)",
             fields: [
                 "depotId": .string(depotId),
+                "accountId": .string(acctId),
                 "name": .string(cleanName),
                 "code": .string(cleanCode),
                 "location": .string(resolvedLoc),
@@ -526,22 +609,23 @@ final class FirestoreRestClient: @unchecked Sendable {
         for p in activeProds {
             let pId = p.fields["productId"]?.nonBlankString ?? p.docId
             let invId = "\(depotId)__\(pId)"
-            let minAlert = p.fields["minStockAlert"]?.intValue ?? 10
+            let minAlert = roundQty(p.fields["minStockAlert"]?.doubleValue ?? 10.0)
             writes.append(buildUpdateWrite(
                 relativePath: "depot_inventory/\(invId)",
                 fields: [
                     "inventoryId": .string(invId),
+                    "accountId": .string(acctId),
                     "depotId": .string(depotId),
                     "productId": .string(pId),
                     "stockQuantity": .int(0),
-                    "minStockAlert": .int(Int64(minAlert)),
+                    "minStockAlert": .num(minAlert),
                     "updatedAt": .int(now)
                 ]
             ))
         }
 
         try await commitWrites(writes, token: token)
-        await updateSystemStatusCounts(depotsDelta: 1, token: token)
+        await updateSystemStatusCounts(token: token)
 
         return Depot(
             depotId: depotId,
@@ -551,29 +635,30 @@ final class FirestoreRestClient: @unchecked Sendable {
             defaultDepot: false,
             displayOrder: order,
             productCount: activeProds.count,
-            totalStock: 0,
+            totalStock: 0.0,
             lowStockCount: activeProds.count
         )
     }
 
     func fetchCategories(query: String? = nil, depotId: String? = nil) async throws -> [Category] {
         let token = try await ensureFreshToken()
-        let cats = try await listCollection("categories", token: token)
-        let prods = try await listCollection("products", token: token)
+        let acctId = try await resolveAccountId(token: token)
+        let cats = try await listCollection("categories", token: token, accountId: acctId)
+        let prods = try await listCollection("products", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
-        let depots = try await listCollection("depots", token: token)
+        let depots = try await listCollection("depots", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
         let resolvedDepotId = resolveDepotId(requested: depotId, depots: depots)
-        let invMap = try await loadDepotStockMap(depotId: resolvedDepotId, token: token)
+        let invMap = try await loadDepotStockMap(depotId: resolvedDepotId, token: token, accountId: acctId)
 
-        var stats: [String: (count: Int, units: Int, low: Int)] = [:]
+        var stats: [String: (count: Int, units: Double, low: Int)] = [:]
         for p in prods {
             let pId = p.fields["productId"]?.nonBlankString ?? p.docId
             guard let catId = p.fields["categoryId"]?.stringValue else { continue }
-            let stock = invMap[pId] ?? 0
-            let minAlert = p.fields["minStockAlert"]?.intValue ?? 10
-            let prev = stats[catId] ?? (0, 0, 0)
-            stats[catId] = (prev.count + 1, prev.units + stock, prev.low + (stock <= minAlert ? 1 : 0))
+            let stock = invMap[pId] ?? 0.0
+            let minAlert = roundQty(p.fields["minStockAlert"]?.doubleValue ?? 10.0)
+            let prev = stats[catId] ?? (0, 0.0, 0)
+            stats[catId] = (prev.count + 1, roundQty(prev.units + stock), prev.low + (stock <= minAlert + 1e-9 ? 1 : 0))
         }
 
         let q = query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -581,7 +666,7 @@ final class FirestoreRestClient: @unchecked Sendable {
 
         return cats.map { doc in
             let cId = doc.fields["categoryId"]?.nonBlankString ?? doc.docId
-            let st = stats[cId] ?? (0, 0, 0)
+            let st = stats[cId] ?? (0, 0.0, 0)
             return Category(
                 categoryId: cId,
                 name: doc.fields["name"]?.nonBlankString ?? "General",
@@ -604,12 +689,12 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
     }
 
-    private func ensureCategory(name: String, token: String) async throws -> Category {
+    private func ensureCategory(name: String, token: String, accountId: String) async throws -> Category {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanName.count >= 2 else {
             throw WeldApiError(statusCode: 400, errorCode: "VALIDATION_ERROR", message: "Category name must be at least 2 characters")
         }
-        let existing = try await listCollection("categories", token: token)
+        let existing = try await listCollection("categories", token: token, accountId: accountId)
         if let found = existing.first(where: { $0.fields["name"]?.stringValue?.caseInsensitiveCompare(cleanName) == .orderedSame }) {
             return Category(
                 categoryId: found.fields["categoryId"]?.nonBlankString ?? found.docId,
@@ -627,6 +712,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             relativePath: "categories/\(catId)",
             fields: [
                 "categoryId": .string(catId),
+                "accountId": .string(accountId),
                 "name": .string(cleanName),
                 "description": .string(""),
                 "iconKey": .string("electrode"),
@@ -650,18 +736,19 @@ final class FirestoreRestClient: @unchecked Sendable {
         depotId: String? = nil
     ) async throws -> [Product] {
         let token = try await ensureFreshToken()
-        let depots = try await listCollection("depots", token: token)
+        let acctId = try await resolveAccountId(token: token)
+        let depots = try await listCollection("depots", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
         let resolvedDepotId = resolveDepotId(requested: depotId, depots: depots)
         let resolvedDepotName = depots.first(where: {
             ($0.fields["depotId"]?.nonBlankString ?? $0.docId) == resolvedDepotId
-        })?.fields["name"]?.nonBlankString ?? "Thane Main Depot"
+        })?.fields["name"]?.nonBlankString ?? "Main Godown"
 
-        let invMap = try await loadDepotStockMap(depotId: resolvedDepotId, token: token)
+        let invMap = try await loadDepotStockMap(depotId: resolvedDepotId, token: token, accountId: acctId)
         let q = query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filterQ = (q?.isEmpty == false) ? q : nil
 
-        return try await listCollection("products", token: token)
+        return try await listCollection("products", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
             .map { mapProduct($0, invMap: invMap, depotId: resolvedDepotId, depotName: resolvedDepotName) }
             .filter { prod in
@@ -688,13 +775,14 @@ final class FirestoreRestClient: @unchecked Sendable {
         sizeSpec: String? = nil,
         sku: String? = nil,
         unit: String = "Boxes",
-        openingStock: Int = 0,
-        minStockAlert: Int = 10,
+        openingStock: Double = 0.0,
+        minStockAlert: Double = 10.0,
         depotId: String? = nil,
         imageData: Data? = nil,
         imageContentType: String = "image/jpeg"
     ) async throws -> Product {
         let token = try await ensureFreshToken()
+        let acctId = try await resolveAccountId(token: token)
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanName.count >= 2 else {
             throw WeldApiError(statusCode: 400, errorCode: "VALIDATION_ERROR", message: "Product name must be at least 2 characters")
@@ -702,7 +790,7 @@ final class FirestoreRestClient: @unchecked Sendable {
 
         let resolvedCat: Category
         if let newCat = newCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines), !newCat.isEmpty {
-            resolvedCat = try await ensureCategory(name: newCat, token: token)
+            resolvedCat = try await ensureCategory(name: newCat, token: token, accountId: acctId)
         } else {
             guard let cid = categoryId?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty else {
                 throw WeldApiError(statusCode: 400, errorCode: "VALIDATION_ERROR", message: "Category is required")
@@ -719,7 +807,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             ?? "WS-\(String(now, radix: 36).uppercased().suffix(6))"
         let skuLower = cleanSku.lowercased()
 
-        let activeProds = try await listCollection("products", token: token)
+        let activeProds = try await listCollection("products", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
         if activeProds.contains(where: {
             $0.fields["skuLower"]?.stringValue == skuLower ||
@@ -728,15 +816,15 @@ final class FirestoreRestClient: @unchecked Sendable {
             throw WeldApiError(statusCode: 409, errorCode: "SKU_EXISTS", message: "SKU '\(cleanSku)' already exists")
         }
 
-        let depots = try await listCollection("depots", token: token)
+        let depots = try await listCollection("depots", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
         let resolvedDepotId = resolveDepotId(requested: depotId, depots: depots)
         let resolvedDepotName = depots.first(where: {
             ($0.fields["depotId"]?.nonBlankString ?? $0.docId) == resolvedDepotId
-        })?.fields["name"]?.nonBlankString ?? "Thane Main Depot"
+        })?.fields["name"]?.nonBlankString ?? "Main Godown"
 
-        let opening = max(0, openingStock)
-        let alert = max(0, minStockAlert)
+        let opening = roundQty(max(0.0, openingStock))
+        let alert = roundQty(max(0.0, minStockAlert))
         let hasImg = (imageData?.isEmpty == false)
         let cleanUnit = nonBlank(unit) ?? "Boxes"
         let cleanBrand = nonBlank(brand)
@@ -747,6 +835,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             relativePath: "products/\(prodId)",
             fields: [
                 "productId": .string(prodId),
+                "accountId": .string(acctId),
                 "categoryId": .string(resolvedCat.categoryId),
                 "categoryName": .string(resolvedCat.name),
                 "name": .string(cleanName),
@@ -755,8 +844,8 @@ final class FirestoreRestClient: @unchecked Sendable {
                 "brand": .optionalString(cleanBrand),
                 "sizeSpec": .optionalString(cleanSpec),
                 "unit": .string(cleanUnit),
-                "minStockAlert": .int(Int64(alert)),
-                "totalGlobalStock": .int(Int64(opening)),
+                "minStockAlert": .num(alert),
+                "totalGlobalStock": .num(opening),
                 "hasImage": .bool(hasImg),
                 "active": .bool(true),
                 "createdBy": .string(activeUserId ?? "operator"),
@@ -768,15 +857,16 @@ final class FirestoreRestClient: @unchecked Sendable {
         for d in depots {
             let dId = d.fields["depotId"]?.nonBlankString ?? d.docId
             let invId = "\(dId)__\(prodId)"
-            let qty = (dId == resolvedDepotId) ? opening : 0
+            let qty = (dId == resolvedDepotId) ? opening : 0.0
             writes.append(buildUpdateWrite(
                 relativePath: "depot_inventory/\(invId)",
                 fields: [
                     "inventoryId": .string(invId),
+                    "accountId": .string(acctId),
                     "depotId": .string(dId),
                     "productId": .string(prodId),
-                    "stockQuantity": .int(Int64(qty)),
-                    "minStockAlert": .int(Int64(alert)),
+                    "stockQuantity": .num(qty),
+                    "minStockAlert": .num(alert),
                     "updatedAt": .int(now)
                 ]
             ))
@@ -788,6 +878,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                 relativePath: "product_images/\(prodId)",
                 fields: [
                     "productId": .string(prodId),
+                    "accountId": .string(acctId),
                     "contentType": .string(imageContentType),
                     "imageBase64": .string(b64),
                     "sizeBytes": .int(Int64(b64.count)),
@@ -796,13 +887,14 @@ final class FirestoreRestClient: @unchecked Sendable {
             ))
         }
 
-        if opening > 0, let resolvedDepotId {
+        if opening > 0.0, let resolvedDepotId {
             let txnId = "txn_\(String(now, radix: 36))_\(UUID().uuidString.prefix(4).lowercased())"
             let actorName = currentActorUsername()
             writes.append(buildUpdateWrite(
                 relativePath: "transactions/\(txnId)",
                 fields: [
                     "txnId": .string(txnId),
+                    "accountId": .string(acctId),
                     "transactionCode": .string(generateTxnCode(prefix: "OPEN")),
                     "txnType": .string("ADD"),
                     "depotId": .string(resolvedDepotId),
@@ -811,7 +903,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                     "challanNumber": .string("INIT"),
                     "comment": .string("Initial opening stock"),
                     "totalItems": .int(1),
-                    "totalUnits": .int(Int64(opening)),
+                    "totalUnits": .num(opening),
                     "createdByUid": .string(activeUserId ?? "operator"),
                     "createdByUsername": .string(actorName),
                     "createdAt": .int(now),
@@ -822,9 +914,9 @@ final class FirestoreRestClient: @unchecked Sendable {
                             "categoryName": .string(resolvedCat.name),
                             "sku": .string(cleanSku),
                             "unit": .string(cleanUnit),
-                            "quantity": .int(Int64(opening)),
+                            "quantity": .num(opening),
                             "stockBefore": .int(0),
-                            "stockAfter": .int(Int64(opening))
+                            "stockAfter": .num(opening)
                         ])
                     ])
                 ]
@@ -832,7 +924,7 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
 
         try await commitWrites(writes, token: token)
-        await updateSystemStatusCounts(productsDelta: 1, txnsDelta: opening > 0 ? 1 : 0, token: token)
+        await updateSystemStatusCounts(token: token)
 
         return Product(
             productId: prodId,
@@ -846,7 +938,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             stockQuantity: opening,
             totalGlobalStock: opening,
             minStockAlert: alert,
-            lowStock: opening <= alert,
+            lowStock: opening <= alert + 1e-9,
             hasImage: hasImg,
             depotId: resolvedDepotId,
             depotName: resolvedDepotName,
@@ -864,20 +956,21 @@ final class FirestoreRestClient: @unchecked Sendable {
         sku: String? = nil,
         unit: String = "Boxes",
         depotId: String? = nil,
-        stockQuantity: Int? = nil,
-        minStockAlert: Int = 10,
+        stockQuantity: Double? = nil,
+        minStockAlert: Double = 10.0,
         imageData: Data? = nil,
         imageContentType: String = "image/jpeg",
         removeImage: Bool = false
     ) async throws -> Product {
         let token = try await ensureFreshToken()
+        let acctId = try await resolveAccountId(token: token)
         guard let prodDoc = try await getDocOrNull(relativePath: "products/\(productId)", token: token) else {
             throw WeldApiError(statusCode: 404, errorCode: "PRODUCT_NOT_FOUND", message: "Product not found")
         }
 
         let resolvedCat: Category
         if let newCat = nonBlank(newCategoryName) {
-            resolvedCat = try await ensureCategory(name: newCat, token: token)
+            resolvedCat = try await ensureCategory(name: newCat, token: token, accountId: acctId)
         } else {
             let cid = nonBlank(categoryId)
                 ?? prodDoc.fields["categoryId"]?.stringValue ?? ""
@@ -893,19 +986,19 @@ final class FirestoreRestClient: @unchecked Sendable {
             ?? (prodDoc.fields["sku"]?.nonBlankString ?? "SKU-\(productId)")
         let skuLower = cleanSku.lowercased()
         let cleanUnit = nonBlank(unit) ?? "Boxes"
-        let alert = max(0, minStockAlert)
+        let alert = roundQty(max(0.0, minStockAlert))
         let cleanBrand = nonBlank(brand)
         let cleanSpec = nonBlank(sizeSpec)
         let now = nowMs()
 
-        let depots = try await listCollection("depots", token: token)
+        let depots = try await listCollection("depots", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
         let resolvedDepotId = resolveDepotId(requested: depotId, depots: depots)
         let resolvedDepotName = depots.first(where: {
             ($0.fields["depotId"]?.nonBlankString ?? $0.docId) == resolvedDepotId
-        })?.fields["name"]?.nonBlankString ?? "Thane Main Depot"
+        })?.fields["name"]?.nonBlankString ?? "Main Godown"
 
-        let existingGlobal = prodDoc.fields["totalGlobalStock"]?.intValue ?? 0
+        let existingGlobal = roundQty(prodDoc.fields["totalGlobalStock"]?.doubleValue ?? 0.0)
         var finalGlobal = existingGlobal
         var currentDepotStock = existingGlobal
 
@@ -913,20 +1006,21 @@ final class FirestoreRestClient: @unchecked Sendable {
         if let resolvedDepotId {
             let invId = "\(resolvedDepotId)__\(productId)"
             let invDoc = try await getDocOrNull(relativePath: "depot_inventory/\(invId)", token: token)
-            let prevDepotQty = invDoc?.fields["stockQuantity"]?.intValue ?? 0
+            let prevDepotQty = roundQty(invDoc?.fields["stockQuantity"]?.doubleValue ?? 0.0)
             currentDepotStock = prevDepotQty
             if let stockQuantity {
-                let targetQty = max(0, stockQuantity)
-                finalGlobal = max(0, existingGlobal + (targetQty - prevDepotQty))
+                let targetQty = roundQty(max(0.0, stockQuantity))
+                finalGlobal = roundQty(max(0.0, existingGlobal + (targetQty - prevDepotQty)))
                 currentDepotStock = targetQty
                 writes.append(buildUpdateWrite(
                     relativePath: "depot_inventory/\(invId)",
                     fields: [
                         "inventoryId": .string(invId),
+                        "accountId": .string(acctId),
                         "depotId": .string(resolvedDepotId),
                         "productId": .string(productId),
-                        "stockQuantity": .int(Int64(targetQty)),
-                        "minStockAlert": .int(Int64(alert)),
+                        "stockQuantity": .num(targetQty),
+                        "minStockAlert": .num(alert),
                         "updatedAt": .int(now)
                     ]
                 ))
@@ -944,6 +1038,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             relativePath: "products/\(productId)",
             fields: [
                 "productId": .string(productId),
+                "accountId": .string(acctId),
                 "categoryId": .string(resolvedCat.categoryId),
                 "categoryName": .string(resolvedCat.name),
                 "name": .string(cleanName),
@@ -952,8 +1047,8 @@ final class FirestoreRestClient: @unchecked Sendable {
                 "brand": .optionalString(cleanBrand),
                 "sizeSpec": .optionalString(cleanSpec),
                 "unit": .string(cleanUnit),
-                "minStockAlert": .int(Int64(alert)),
-                "totalGlobalStock": .int(Int64(finalGlobal)),
+                "minStockAlert": .num(alert),
+                "totalGlobalStock": .num(finalGlobal),
                 "hasImage": .bool(finalHasImg),
                 "active": .bool(true),
                 "createdBy": .string(createdBy),
@@ -970,6 +1065,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                 relativePath: "product_images/\(productId)",
                 fields: [
                     "productId": .string(productId),
+                    "accountId": .string(acctId),
                     "contentType": .string(imageContentType),
                     "imageBase64": .string(b64),
                     "sizeBytes": .int(Int64(b64.count)),
@@ -992,7 +1088,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             stockQuantity: currentDepotStock,
             totalGlobalStock: finalGlobal,
             minStockAlert: alert,
-            lowStock: currentDepotStock <= alert,
+            lowStock: currentDepotStock <= alert + 1e-9,
             hasImage: finalHasImg,
             depotId: resolvedDepotId,
             depotName: resolvedDepotName,
@@ -1002,7 +1098,8 @@ final class FirestoreRestClient: @unchecked Sendable {
 
     func deleteProduct(productId: String) async throws -> Bool {
         let token = try await ensureFreshToken()
-        let txns = try await listCollection("transactions", token: token)
+        let acctId = try await resolveAccountId(token: token)
+        let txns = try await listCollection("transactions", token: token, accountId: acctId)
         let hasTxns = txns.contains { tDoc in
             let items = tDoc.fields["items"]?.arrayValue ?? []
             return items.contains { item in
@@ -1019,7 +1116,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                 token: token
             )
         } else {
-            let depots = try await listCollection("depots", token: token)
+            let depots = try await listCollection("depots", token: token, accountId: acctId)
             var writes: [[String: Any]] = [
                 ["delete": "projects/\(projectId)/databases/(default)/documents/products/\(productId)"]
             ]
@@ -1030,7 +1127,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             writes.append(["delete": "projects/\(projectId)/databases/(default)/documents/product_images/\(productId)"])
             try await commitWrites(writes, token: token)
         }
-        await updateSystemStatusCounts(productsDelta: -1, token: token)
+        await updateSystemStatusCounts(token: token)
         return true
     }
 
@@ -1063,14 +1160,15 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
 
         let token = try await ensureFreshToken()
-        let depots = try await listCollection("depots", token: token)
+        let acctId = try await resolveAccountId(token: token)
+        let depots = try await listCollection("depots", token: token, accountId: acctId)
             .filter { $0.fields["active"]?.boolValue != false }
         guard let resolvedDepotId = resolveDepotId(requested: depotId, depots: depots) else {
             throw WeldApiError(statusCode: 400, errorCode: "NO_DEPOT", message: "No active depot selected")
         }
         let resolvedDepotName = depots.first(where: {
             ($0.fields["depotId"]?.nonBlankString ?? $0.docId) == resolvedDepotId
-        })?.fields["name"]?.nonBlankString ?? "Thane Main Depot"
+        })?.fields["name"]?.nonBlankString ?? "Main Godown"
 
         let sortedItems = items.sorted { $0.product.productId < $1.product.productId }
         let cleanComment = nonBlank(comment)
@@ -1079,6 +1177,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             do {
                 return try await executeAtomicCommit(
                     token: token,
+                    accountId: acctId,
                     txnType: txnType,
                     depotId: resolvedDepotId,
                     depotName: resolvedDepotName,
@@ -1099,6 +1198,7 @@ final class FirestoreRestClient: @unchecked Sendable {
 
     private func executeAtomicCommit(
         token: String,
+        accountId: String,
         txnType: CartMode,
         depotId: String,
         depotName: String,
@@ -1136,7 +1236,7 @@ final class FirestoreRestClient: @unchecked Sendable {
         var writes: [[String: Any]] = []
         var lineItems: [TransactionLineItem] = []
         var fsLineItems: [FirestoreField] = []
-        var totalUnits = 0
+        var totalUnits = 0.0
 
         for item in sortedItems {
             let pId = item.product.productId
@@ -1149,14 +1249,14 @@ final class FirestoreRestClient: @unchecked Sendable {
 
             let pf = prodDoc.fields
             let prodName = pf["name"]?.nonBlankString ?? item.product.name
-            let stockBefore = invDoc?.fields["stockQuantity"]?.intValue ?? 0
-            let qty = item.quantity
+            let stockBefore = roundQty(invDoc?.fields["stockQuantity"]?.doubleValue ?? 0.0)
+            let qty = roundQty(item.quantity)
 
-            if txnType == .sell && stockBefore < qty {
+            if txnType == .sell && stockBefore + 1e-6 < qty {
                 throw WeldApiError(
                     statusCode: 409,
                     errorCode: "INSUFFICIENT_STOCK",
-                    message: "Insufficient stock in \(depotName) for \(prodName): requested \(qty), available \(stockBefore)",
+                    message: "Insufficient stock in \(depotName) for \(prodName): requested \(formatQty(qty)), available \(formatQty(stockBefore))",
                     productId: pId,
                     productName: prodName,
                     requestedQty: qty,
@@ -1164,11 +1264,11 @@ final class FirestoreRestClient: @unchecked Sendable {
                 )
             }
 
-            let stockAfter = (txnType == .add) ? (stockBefore + qty) : (stockBefore - qty)
-            let delta = stockAfter - stockBefore
-            let prevGlobal = pf["totalGlobalStock"]?.intValue ?? 0
-            let nextGlobal = max(0, prevGlobal + delta)
-            let minAlert = pf["minStockAlert"]?.intValue ?? item.product.minStockAlert
+            let stockAfter = roundQty(max(0.0, (txnType == .add) ? (stockBefore + qty) : (stockBefore - qty)))
+            let delta = roundQty(stockAfter - stockBefore)
+            let prevGlobal = roundQty(pf["totalGlobalStock"]?.doubleValue ?? 0.0)
+            let nextGlobal = roundQty(max(0.0, prevGlobal + delta))
+            let minAlert = roundQty(pf["minStockAlert"]?.doubleValue ?? item.product.minStockAlert)
             let hasImg = pf["hasImage"]?.boolValue ?? item.product.hasImage
             let catName = pf["categoryName"]?.nonBlankString ?? item.product.categoryName
             let sku = pf["sku"]?.nonBlankString ?? item.product.sku
@@ -1178,10 +1278,11 @@ final class FirestoreRestClient: @unchecked Sendable {
                 relativePath: "depot_inventory/\(depotId)__\(pId)",
                 fields: [
                     "inventoryId": .string("\(depotId)__\(pId)"),
+                    "accountId": .string(accountId),
                     "depotId": .string(depotId),
                     "productId": .string(pId),
-                    "stockQuantity": .int(Int64(stockAfter)),
-                    "minStockAlert": .int(Int64(minAlert)),
+                    "stockQuantity": .num(stockAfter),
+                    "minStockAlert": .num(minAlert),
                     "updatedAt": .int(now)
                 ]
             )
@@ -1196,7 +1297,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                 "update": [
                     "name": prodPath,
                     "fields": FirestoreField.encodeFields([
-                        "totalGlobalStock": .int(Int64(nextGlobal)),
+                        "totalGlobalStock": .num(nextGlobal),
                         "hasImage": .bool(hasImg),
                         "updatedAt": .int(now)
                     ])
@@ -1208,7 +1309,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             }
             writes.append(prodWrite)
 
-            totalUnits += qty
+            totalUnits = roundQty(totalUnits + qty)
             lineItems.append(TransactionLineItem(
                 productId: pId,
                 productName: prodName,
@@ -1225,9 +1326,9 @@ final class FirestoreRestClient: @unchecked Sendable {
                 "categoryName": .optionalString(catName),
                 "sku": .optionalString(sku),
                 "unit": .string(unit),
-                "quantity": .int(Int64(qty)),
-                "stockBefore": .int(Int64(stockBefore)),
-                "stockAfter": .int(Int64(stockAfter))
+                "quantity": .num(qty),
+                "stockBefore": .num(stockBefore),
+                "stockAfter": .num(stockAfter)
             ]))
         }
 
@@ -1238,6 +1339,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             relativePath: "transactions/\(txnId)",
             fields: [
                 "txnId": .string(txnId),
+                "accountId": .string(accountId),
                 "transactionCode": .string(txnCode),
                 "txnType": .string(txnType.apiValue),
                 "depotId": .string(depotId),
@@ -1246,7 +1348,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                 "challanNumber": .string(challanNumber),
                 "comment": .optionalString(comment),
                 "totalItems": .int(Int64(lineItems.count)),
-                "totalUnits": .int(Int64(totalUnits)),
+                "totalUnits": .num(totalUnits),
                 "createdByUid": .string(actorUid),
                 "createdByUsername": .string(actorUsername),
                 "createdAt": .int(now),
@@ -1259,18 +1361,19 @@ final class FirestoreRestClient: @unchecked Sendable {
             relativePath: "audit_logs/\(logId)",
             fields: [
                 "logId": .string(logId),
+                "accountId": .string(accountId),
                 "action": .string("TRANSACTION_\(txnType.apiValue)"),
                 "actorUid": .string(actorUid),
                 "actorUsername": .string(actorUsername),
                 "entityType": .string("TRANSACTION"),
                 "entityId": .string(txnId),
-                "details": .string("\(txnType.apiValue) \(totalUnits) units in \(depotName) (\(txnCode))"),
+                "details": .string("\(txnType.apiValue) \(formatQty(totalUnits)) units in \(depotName) (\(txnCode))"),
                 "createdAt": .int(now)
             ]
         ))
 
         try await commitWrites(writes, token: token)
-        await updateSystemStatusCounts(txnsDelta: 1, token: token)
+        await updateSystemStatusCounts(token: token)
 
         return TransactionRecord(
             txnId: txnId,
@@ -1293,13 +1396,14 @@ final class FirestoreRestClient: @unchecked Sendable {
         typeFilter: CartMode? = nil,
         query: String? = nil,
         depotId: String? = nil,
-        limit: Int = 50
+        limit: Int = 1000
     ) async throws -> [TransactionRecord] {
         let token = try await ensureFreshToken()
+        let acctId = try await resolveAccountId(token: token)
         let q = query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filterQ = (q?.isEmpty == false) ? q : nil
 
-        let docs = try await listCollection("transactions", token: token)
+        let docs = try await listCollection("transactions", token: token, accountId: acctId)
         return docs.map { doc -> TransactionRecord in
             let f = doc.fields
             let rawItems = f["items"]?.arrayValue ?? []
@@ -1311,12 +1415,13 @@ final class FirestoreRestClient: @unchecked Sendable {
                     categoryName: m["categoryName"]?.nonBlankString,
                     sku: m["sku"]?.nonBlankString,
                     unit: m["unit"]?.nonBlankString ?? "Boxes",
-                    quantity: m["quantity"]?.intValue ?? 0,
-                    stockBefore: m["stockBefore"]?.intValue ?? 0,
-                    stockAfter: m["stockAfter"]?.intValue ?? 0
+                    quantity: roundQty(m["quantity"]?.doubleValue ?? 0.0),
+                    stockBefore: roundQty(m["stockBefore"]?.doubleValue ?? 0.0),
+                    stockAfter: roundQty(m["stockAfter"]?.doubleValue ?? 0.0)
                 )
             }
             let tId = f["txnId"]?.nonBlankString ?? doc.docId
+            let computedUnits = roundQty(lineItems.reduce(0.0) { $0 + $1.quantity })
             return TransactionRecord(
                 txnId: tId,
                 txnCode: f["transactionCode"]?.nonBlankString ?? tId,
@@ -1327,7 +1432,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                 depotId: f["depotId"]?.nonBlankString,
                 depotName: f["depotName"]?.nonBlankString,
                 totalItems: f["totalItems"]?.intValue ?? lineItems.count,
-                totalUnits: f["totalUnits"]?.intValue ?? lineItems.reduce(0) { $0 + $1.quantity },
+                totalUnits: roundQty(f["totalUnits"]?.doubleValue ?? computedUnits),
                 createdByUsername: f["createdByUsername"]?.nonBlankString ?? "operator",
                 createdAt: f["createdAt"]?.int64Value ?? 0,
                 items: lineItems
@@ -1397,6 +1502,7 @@ final class FirestoreRestClient: @unchecked Sendable {
                 username: prev.username,
                 fullName: prev.fullName,
                 businessName: prev.businessName,
+                accountId: prev.accountId,
                 role: prev.role,
                 refreshToken: refreshToken,
                 tokenExpiresAtMs: expMs
@@ -1471,12 +1577,14 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
         let now = nowMs()
         let uname = Self.emailToUsername(email)
+        let accountId = "acct_\(uid)"
         let fields: [String: FirestoreField] = [
             "uid": .string(uid),
             "username": .string(uname),
             "email": .string(email),
             "fullName": .string(fallbackName),
             "businessName": .string("WeldStock Depot"),
+            "accountId": .string(accountId),
             "role": .string("ROLE_OPERATOR"),
             "active": .bool(true),
             "createdAt": .int(now),
@@ -1498,6 +1606,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             username: uname,
             fullName: f["fullName"]?.nonBlankString ?? uname,
             businessName: f["businessName"]?.nonBlankString,
+            accountId: f["accountId"]?.nonBlankString,
             role: f["role"]?.nonBlankString ?? "ROLE_OPERATOR",
             refreshToken: refreshToken,
             tokenExpiresAtMs: expMs
@@ -1506,15 +1615,15 @@ final class FirestoreRestClient: @unchecked Sendable {
 
     private func mapProduct(
         _ doc: FirestoreDoc,
-        invMap: [String: Int],
+        invMap: [String: Double],
         depotId: String?,
         depotName: String?
     ) -> Product {
         let f = doc.fields
         let pId = f["productId"]?.nonBlankString ?? doc.docId
-        let stock = invMap[pId] ?? 0
-        let minAlert = f["minStockAlert"]?.intValue ?? 10
-        let global = f["totalGlobalStock"]?.intValue ?? stock
+        let stock = roundQty(invMap[pId] ?? 0.0)
+        let minAlert = roundQty(f["minStockAlert"]?.doubleValue ?? 10.0)
+        let global = roundQty(f["totalGlobalStock"]?.doubleValue ?? stock)
         return Product(
             productId: pId,
             categoryId: f["categoryId"]?.stringValue ?? "",
@@ -1527,7 +1636,7 @@ final class FirestoreRestClient: @unchecked Sendable {
             stockQuantity: stock,
             totalGlobalStock: global,
             minStockAlert: minAlert,
-            lowStock: stock <= minAlert,
+            lowStock: stock <= minAlert + 1e-9,
             hasImage: f["hasImage"]?.boolValue ?? false,
             imageUrl: nil,
             depotId: depotId,
@@ -1545,41 +1654,54 @@ final class FirestoreRestClient: @unchecked Sendable {
         return def.map { $0.fields["depotId"]?.nonBlankString ?? $0.docId }
     }
 
-    private func loadDepotStockMap(depotId: String?, token: String) async throws -> [String: Int] {
+    private func resolveAccountId(token: String) async throws -> String {
+        let snap = currentSessionTokens()
+        if let acct = nonBlank(snap.user?.accountId) {
+            return acct
+        }
+        guard let uid = snap.uid else {
+            throw WeldApiError(statusCode: 401, errorCode: "UNAUTHORIZED", message: "Missing active user")
+        }
+        guard let doc = try await getDocOrNull(relativePath: "users/\(uid)", token: token),
+              let acctId = doc.fields["accountId"]?.nonBlankString else {
+            throw WeldApiError(statusCode: 403, errorCode: "NO_ACCOUNT", message: "User account assignment is missing")
+        }
+        if let prev = snap.user {
+            setActiveUser(UserProfile(
+                uid: prev.uid,
+                username: prev.username,
+                fullName: prev.fullName,
+                businessName: prev.businessName,
+                accountId: acctId,
+                role: prev.role,
+                refreshToken: prev.refreshToken,
+                tokenExpiresAtMs: prev.tokenExpiresAtMs
+            ))
+        }
+        return acctId
+    }
+
+    private func loadDepotStockMap(depotId: String?, token: String, accountId: String) async throws -> [String: Double] {
         guard let depotId, !depotId.isEmpty else { return [:] }
-        let docs = try await listCollection("depot_inventory", token: token)
-        var out: [String: Int] = [:]
+        let docs = try await listCollection("depot_inventory", token: token, accountId: accountId)
+        var out: [String: Double] = [:]
         out.reserveCapacity(docs.count)
         for doc in docs {
             if doc.fields["depotId"]?.stringValue == depotId,
                let pId = doc.fields["productId"]?.stringValue {
-                out[pId] = doc.fields["stockQuantity"]?.intValue ?? 0
+                out[pId] = roundQty(doc.fields["stockQuantity"]?.doubleValue ?? 0.0)
             }
         }
         return out
     }
 
-    private func updateSystemStatusCounts(
-        productsDelta: Int = 0,
-        depotsDelta: Int = 0,
-        txnsDelta: Int = 0,
-        token: String
-    ) async {
+    private func updateSystemStatusCounts(token: String) async {
         do {
-            let prev = try await getDocOrNull(relativePath: "system/status", token: token)?.fields ?? [:]
-            let dCount = max(0, (prev["depotsCount"]?.intValue ?? 3) + depotsDelta)
-            let cCount = prev["categoriesCount"]?.intValue ?? 6
-            let pCount = max(0, (prev["productsCount"]?.intValue ?? 19) + productsDelta)
-            let tCount = max(0, (prev["transactionsCount"]?.intValue ?? 0) + txnsDelta)
             _ = try await patchDoc(
                 relativePath: "system/status",
                 fields: [
                     "status": .string("UP"),
                     "database": .string("Cloud Firestore (Spark)"),
-                    "depotsCount": .int(Int64(dCount)),
-                    "categoriesCount": .int(Int64(cCount)),
-                    "productsCount": .int(Int64(pCount)),
-                    "transactionsCount": .int(Int64(tCount)),
                     "updatedAt": .int(nowMs())
                 ],
                 token: token
@@ -1588,24 +1710,30 @@ final class FirestoreRestClient: @unchecked Sendable {
         }
     }
 
-    private func listCollection(_ collectionName: String, token: String) async throws -> [FirestoreDoc] {
+    private func listCollection(_ collectionName: String, token: String, accountId: String) async throws -> [FirestoreDoc] {
+        let queryObj: [String: Any] = [
+            "structuredQuery": [
+                "from": [["collectionId": collectionName]],
+                "where": [
+                    "fieldFilter": [
+                        "field": ["fieldPath": "accountId"],
+                        "op": "EQUAL",
+                        "value": ["stringValue": accountId]
+                    ]
+                ]
+            ]
+        ]
+        let body = try JSONSerialization.data(withJSONObject: queryObj)
+        let data = try await httpAuthorized(urlStr: "\(firestoreRoot):runQuery", method: "POST", body: body, token: token)
+        guard let entries = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
         var docs: [FirestoreDoc] = []
-        var pageToken: String? = nil
-        while true {
-            var qs = "?pageSize=200"
-            if let pageToken, !pageToken.isEmpty {
-                let enc = pageToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? pageToken
-                qs += "&pageToken=\(enc)"
+        docs.reserveCapacity(entries.count)
+        for row in entries {
+            if let docObj = row["document"] as? [String: Any] {
+                docs.append(FirestoreValue.decodeDocument(docObj))
             }
-            let data = try await httpAuthorized(urlStr: "\(firestoreRoot)/\(collectionName)\(qs)", method: "GET", body: nil, token: token)
-            guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { break }
-            let rawDocs = (parsed["documents"] as? [[String: Any]]) ?? []
-            for d in rawDocs {
-                docs.append(FirestoreValue.decodeDocument(d))
-            }
-            let next = (parsed["nextPageToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            if next == nil { break }
-            pageToken = next
         }
         return docs
     }

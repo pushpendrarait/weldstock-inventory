@@ -320,8 +320,8 @@ final class WeldApiClient: @unchecked Sendable {
         let brand: String?
         let sizeSpec: String?
         let unit: String
-        let openingStock: Int
-        let minStockAlert: Int
+        let openingStock: Double
+        let minStockAlert: Double
         let depotId: String?
         let imageBase64: String?
         let imageContentType: String?
@@ -335,8 +335,8 @@ final class WeldApiClient: @unchecked Sendable {
         sizeSpec: String? = nil,
         sku: String? = nil,
         unit: String = "Boxes",
-        openingStock: Int = 0,
-        minStockAlert: Int = 10,
+        openingStock: Double = 0.0,
+        minStockAlert: Double = 10.0,
         depotId: String? = nil,
         imageData: Data? = nil,
         imageContentType: String = "image/jpeg"
@@ -370,8 +370,8 @@ final class WeldApiClient: @unchecked Sendable {
             brand: nonBlank(brand),
             sizeSpec: nonBlank(sizeSpec),
             unit: cleanUnit,
-            openingStock: max(0, openingStock),
-            minStockAlert: max(0, minStockAlert),
+            openingStock: max(0.0, roundQty(openingStock)),
+            minStockAlert: max(0.0, roundQty(minStockAlert)),
             depotId: nonBlank(depotId),
             imageBase64: hasImageBytes ? imageData?.base64EncodedString() : nil,
             imageContentType: hasImageBytes ? imageContentType : nil
@@ -389,8 +389,8 @@ final class WeldApiClient: @unchecked Sendable {
         let brand: String?
         let sizeSpec: String?
         let unit: String
-        let stockQuantity: Int?
-        let minStockAlert: Int
+        let stockQuantity: Double?
+        let minStockAlert: Double
         let depotId: String?
         let imageBase64: String?
         let imageContentType: String?
@@ -407,8 +407,8 @@ final class WeldApiClient: @unchecked Sendable {
         sku: String? = nil,
         unit: String = "Boxes",
         depotId: String? = nil,
-        stockQuantity: Int? = nil,
-        minStockAlert: Int = 10,
+        stockQuantity: Double? = nil,
+        minStockAlert: Double = 10.0,
         imageData: Data? = nil,
         imageContentType: String = "image/jpeg",
         removeImage: Bool = false
@@ -444,8 +444,8 @@ final class WeldApiClient: @unchecked Sendable {
             brand: nonBlank(brand),
             sizeSpec: nonBlank(sizeSpec),
             unit: cleanUnit,
-            stockQuantity: stockQuantity.map { max(0, $0) },
-            minStockAlert: max(0, minStockAlert),
+            stockQuantity: stockQuantity.map { max(0.0, roundQty($0)) },
+            minStockAlert: max(0.0, roundQty(minStockAlert)),
             depotId: nonBlank(depotId),
             imageBase64: shouldUploadImage ? imageData?.base64EncodedString() : nil,
             imageContentType: shouldUploadImage ? imageContentType : nil,
@@ -504,7 +504,7 @@ final class WeldApiClient: @unchecked Sendable {
 
     private struct TransactionItemPayload: Encodable {
         let productId: String
-        let quantity: Int
+        let quantity: Double
     }
 
     private struct CreateTransactionPayload: Encodable {
@@ -551,7 +551,7 @@ final class WeldApiClient: @unchecked Sendable {
         typeFilter: CartMode? = nil,
         query: String? = nil,
         depotId: String? = nil,
-        limit: Int = 50
+        limit: Int = 1000
     ) async throws -> [TransactionRecord] {
         if isFirebaseMode {
             return try await firestoreClient.fetchTransactions(

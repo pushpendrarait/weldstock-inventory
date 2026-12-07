@@ -10,9 +10,9 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-mark">WS</div>
+        <div class="brand-mark" id="brandMark">WS</div>
         <div>
-          <div class="brand-title">WeldStock Inventory</div>
+          <div class="brand-title" id="brandTitleText">WeldStock Inventory</div>
           <div class="brand-sub" id="brandSubText">Firebase Spark Cloud • Live Multi-Depot</div>
         </div>
       </div>
@@ -36,42 +36,33 @@
     <section id="authSection" style="display:grid;gap:18px;">
       <div class="auth-layout">
         <div class="hero-banner">
-          <span class="hero-badge">100% FIREBASE SPARK • WEB + ANDROID + iOS</span>
+          <span class="hero-badge">100% FIREBASE SPARK • MULTI-COMPANY &amp; MULTI-GODOWN</span>
           <h1>Multi-Depot Welding Consumables Control</h1>
           <p>
-            Manage Mangalam 6013/7018 electrodes, ER70S-6 MIG spools, cutting wheels, and safety gear across
-            <em>Thane Main</em>, <em>Bhiwandi</em>, and <em>Navi Mumbai</em> depots with single-mode <strong>+ ADD / - SELL</strong>
+            Isolated company workspaces with multi-godown tracking (such as <em>Thane Kolshet</em> &amp; <em>Kudus</em>),
+            decimal quantity support, Hindi/English UI toggle, and single-mode <strong>+ ADD / - SELL</strong>
             challan vouchers.
           </p>
-          <div class="demo-pills">
-            <button type="button" class="demo-btn" data-quick-user="operator1" data-quick-pass="WeldStock@2026">
+          <div class="demo-pills" style="cursor:default;">
+            <div class="demo-btn" style="cursor:default;">
               <div>
-                <div style="font-size:11px;font-weight:800;color:var(--amber);">DEPOT OPERATOR (TAP TO FILL)</div>
-                <div class="mono" style="font-size:13px;">operator1 / WeldStock@2026</div>
+                <div style="font-size:11px;font-weight:800;color:var(--amber);">ROLE-BASED GODOWN ACCESS</div>
+                <div style="font-size:13px;">Operators record + ADD / - SELL vouchers; Admins manage products, godowns &amp; team users.</div>
               </div>
-              <span>Use ↗</span>
-            </button>
-            <button type="button" class="demo-btn" data-quick-user="admin" data-quick-pass="WeldAdmin@2026">
+            </div>
+            <div class="demo-btn" style="cursor:default;">
               <div>
-                <div style="font-size:11px;font-weight:800;color:var(--amber);">DEPOT ADMINISTRATOR (EDIT / DELETE / DEPOTS)</div>
-                <div class="mono" style="font-size:13px;">admin / WeldAdmin@2026</div>
+                <div style="font-size:11px;font-weight:800;color:var(--amber);">TENANT ISOLATION</div>
+                <div style="font-size:13px;">Each company account keeps its own segregated godowns, SKUs, and stock ledger in Firestore.</div>
               </div>
-              <span>Use ↗</span>
-            </button>
-            <button type="button" class="demo-btn" data-quick-user="storekeeper" data-quick-pass="Store@2026">
-              <div>
-                <div style="font-size:11px;font-weight:800;color:var(--amber);">STOREKEEPER</div>
-                <div class="mono" style="font-size:13px;">storekeeper / Store@2026</div>
-              </div>
-              <span>Use ↗</span>
-            </button>
+            </div>
           </div>
         </div>
 
         <div class="card">
           <div class="nav-tabs" style="margin-bottom:14px;">
             <button type="button" class="nav-tab active" id="authTabSignIn" style="flex:1;justify-content:center;">Sign In</button>
-            <button type="button" class="nav-tab" id="authTabSignUp" style="flex:1;justify-content:center;">Create Operator</button>
+            <button type="button" class="nav-tab" id="authTabSignUp" style="flex:1;justify-content:center;">Create Company</button>
           </div>
 
           <div id="authError" class="alert alert-error hidden"></div>
@@ -79,7 +70,7 @@
           <form id="signInForm">
             <div class="field">
               <label>Username or Email</label>
-              <input class="input" id="loginUser" placeholder="operator1 or admin" required />
+              <input class="input" id="loginUser" placeholder="e.g. sandeep, devendra, niramal" required />
             </div>
             <div class="field">
               <label>Password</label>
@@ -94,8 +85,8 @@
               <input class="input" id="regFullName" placeholder="e.g. Amit Verma" required />
             </div>
             <div class="field">
-              <label>Depot / Business Name</label>
-              <input class="input" id="regBusiness" placeholder="WeldStock Distributors" />
+              <label>Company / Account Name *</label>
+              <input class="input" id="regBusiness" placeholder="e.g. Apex Welding Distributors" required />
             </div>
             <div class="field">
               <label>Username *</label>
@@ -105,7 +96,7 @@
               <label>Password *</label>
               <input class="input" type="password" id="regPassword" placeholder="Minimum 6 chars" required />
             </div>
-            <button type="submit" class="btn btn-primary" id="signUpBtn" style="width:100%;">Register Operator Account</button>
+            <button type="submit" class="btn btn-primary" id="signUpBtn" style="width:100%;">Create Company Account</button>
           </form>
         </div>
       </div>
@@ -132,6 +123,7 @@
           <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
             <div id="depotChips" class="depot-chips"></div>
             <button type="button" id="btnAddDepot" class="btn btn-amber btn-sm hidden">+ New Depot</button>
+            <button type="button" id="btnManageTeam" class="btn btn-outline btn-sm hidden" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.3);">👥 Team</button>
           </div>
         </div>
 
@@ -176,8 +168,15 @@
       <!-- Ledger View -->
       <div id="viewLedger" class="hidden" style="display:grid;gap:14px;">
         <div class="card toolbar">
-          <h3 style="font-size:17px;">Transaction Ledger</h3>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <div>
+            <h3 style="font-size:17px;">Transaction Ledger</h3>
+            <div id="ledgerCountSub" style="font-size:12px;color:var(--slate-600);"></div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <input id="ledgerSearchInput" class="input" type="search" placeholder="Search party, bill, challan, item..." style="width:220px;" />
+            <select id="ledgerMonthFilter" class="select" style="width:auto;">
+              <option value="">All Months</option>
+            </select>
             <select id="ledgerDepotFilter" class="select" style="width:auto;">
               <option value="">All Depots</option>
             </select>

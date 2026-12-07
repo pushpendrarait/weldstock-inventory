@@ -29,6 +29,7 @@ class SessionPreferences(context: Context) {
             .putString(KEY_USERNAME, user.username)
             .putString(KEY_FULL_NAME, user.fullName)
             .putString(KEY_BUSINESS_NAME, user.businessName)
+            .putString(KEY_ACCOUNT_ID, user.accountId)
             .putString(KEY_ROLE, user.role)
             .apply()
     }
@@ -41,6 +42,7 @@ class SessionPreferences(context: Context) {
             username = username,
             fullName = prefs.getString(KEY_FULL_NAME, username) ?: username,
             businessName = prefs.getString(KEY_BUSINESS_NAME, null)?.takeIf { it.isNotBlank() },
+            accountId = prefs.getString(KEY_ACCOUNT_ID, null)?.takeIf { it.isNotBlank() },
             role = prefs.getString(KEY_ROLE, "ROLE_OPERATOR") ?: "ROLE_OPERATOR",
             jwtToken = token,
             refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() },
@@ -57,6 +59,7 @@ class SessionPreferences(context: Context) {
             .remove(KEY_USERNAME)
             .remove(KEY_FULL_NAME)
             .remove(KEY_BUSINESS_NAME)
+            .remove(KEY_ACCOUNT_ID)
             .remove(KEY_ROLE)
             .apply()
     }
@@ -85,6 +88,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_USERNAME = "user_username"
         private const val KEY_FULL_NAME = "user_full_name"
         private const val KEY_BUSINESS_NAME = "user_business_name"
+        private const val KEY_ACCOUNT_ID = "user_account_id"
         private const val KEY_ROLE = "user_role"
     }
 }

@@ -6,13 +6,13 @@ struct ProductDetailSheet: View {
 
     let product: Product
     let category: Category?
-    let currentCartQuantity: Int
+    let currentCartQuantity: Double
     let activeCartMode: CartMode?
     let isAdmin: Bool
 
     let onEditProduct: () -> Void
     let onDeleteProduct: () -> Void
-    let onStageQuantity: (CartMode, Int) -> Void
+    let onStageQuantity: (CartMode, Double) -> Void
 
     @State private var selectedMode: CartMode
     @State private var qtyText: String
@@ -21,12 +21,12 @@ struct ProductDetailSheet: View {
     init(
         product: Product,
         category: Category?,
-        currentCartQuantity: Int,
+        currentCartQuantity: Double,
         activeCartMode: CartMode?,
         isAdmin: Bool,
         onEditProduct: @escaping () -> Void,
         onDeleteProduct: @escaping () -> Void,
-        onStageQuantity: @escaping (CartMode, Int) -> Void
+        onStageQuantity: @escaping (CartMode, Double) -> Void
     ) {
         self.product = product
         self.category = category
@@ -44,7 +44,7 @@ struct ProductDetailSheet: View {
             return .add
         }()
         _selectedMode = State(initialValue: initialMode)
-        _qtyText = State(initialValue: currentCartQuantity > 0 ? String(currentCartQuantity) : "10")
+        _qtyText = State(initialValue: currentCartQuantity > 0 ? formatQty(currentCartQuantity) : "10")
     }
 
     var body: some View {
@@ -90,8 +90,8 @@ struct ProductDetailSheet: View {
                             Text("Depot Stock (\(product.depotName ?? appStore.selectedDepot?.name ?? "Active Depot"))")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(.slate600)
-                            if product.totalGlobalStock != product.stockQuantity {
-                                Text("All Depots Total: \(product.totalGlobalStock) \(product.unit)")
+                            if abs(product.totalGlobalStock - product.stockQuantity) > 1e-6 {
+                                Text("All Depots Total: \(formatQty(product.totalGlobalStock)) \(product.unit)")
                                     .font(.system(size: 10))
                                     .foregroundColor(.slate400)
                             }
@@ -99,7 +99,7 @@ struct ProductDetailSheet: View {
 
                         Spacer()
 
-                        Text("\(product.stockQuantity) \(product.unit)")
+                        Text("\(formatQty(product.stockQuantity)) \(product.unit)")
                             .font(.system(size: 16, weight: .heavy))
                             .foregroundColor(product.isLowStock ? .instamartOrange : .brandEmeraldDark)
                     }
@@ -210,7 +210,7 @@ struct ProductDetailSheet: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundColor(.slate600)
                         TextField("Enter quantity", text: $qtyText)
-                            .keyboardType(.numberPad)
+                            .keyboardType(.decimalPad)
                             .font(.system(size: 17, weight: .bold))
                             .padding(12)
                             .background(Color.surfaceMuted)
@@ -220,7 +220,7 @@ struct ProductDetailSheet: View {
                             )
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .onChange(of: qtyText) { newVal in
-                                let filtered = String(newVal.filter(\.isNumber).prefix(5))
+                                let filtered = sanitizeDecimalText(newVal, maxLength: 10)
                                 if filtered != newVal { qtyText = filtered }
                                 errorText = nil
                             }
@@ -253,12 +253,13 @@ struct ProductDetailSheet: View {
                     }
 
                     Button {
-                        guard let qty = Int(qtyText), qty > 0 else {
+                        guard let rawQty = Double(qtyText), rawQty > 0 else {
                             errorText = "Enter a valid positive quantity"
                             return
                         }
-                        if selectedMode == .sell && qty > product.stockQuantity {
-                            errorText = "Cannot sell \(qty) \(product.unit); only \(product.stockQuantity) in stock"
+                        let qty = roundQty(rawQty)
+                        if selectedMode == .sell && qty > product.stockQuantity + 1e-6 {
+                            errorText = "Cannot sell \(formatQty(qty)) \(product.unit); only \(formatQty(product.stockQuantity)) in stock"
                             return
                         }
                         dismiss()

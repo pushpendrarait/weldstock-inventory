@@ -18,8 +18,8 @@ struct HomeView: View {
         GridItem(.flexible(), spacing: 12)
     ]
 
-    private var totalUnits: Int {
-        appStore.products.reduce(0) { $0 + $1.stockQuantity }
+    private var totalUnits: Double {
+        roundQty(appStore.products.reduce(0.0) { $0 + $1.stockQuantity })
     }
 
     private var lowStockCount: Int {
@@ -146,7 +146,7 @@ struct HomeView: View {
                 HStack(spacing: 8) {
                     kpiTile(label: "Categories", value: "\(appStore.categories.count)", accent: .brandEmerald)
                     kpiTile(label: "Total SKUs", value: "\(appStore.products.count)", accent: .electricBlue)
-                    kpiTile(label: "Stock Units", value: "\(totalUnits)", accent: .slate900)
+                    kpiTile(label: "Stock Units", value: formatQty(totalUnits), accent: .slate900)
                     Button(action: onOpenLowStockFilter) {
                         kpiTile(
                             label: "Low Stock",
@@ -229,7 +229,7 @@ struct HomeView: View {
                         appStore.handleAddOrSell(product: prod, mode: mode, delta: 1)
                     },
                     onDecrementCart: {
-                        let nextQty = cartState.quantityFor(prod.productId) - 1
+                        let nextQty = roundQty(cartState.quantityFor(prod.productId) - 1.0)
                         appStore.updateCartItemQuantity(productId: prod.productId, newQuantity: nextQty)
                     },
                     onQuantityBadgeTap: { onQuantityBadgeTap(prod) },
@@ -292,7 +292,7 @@ struct HomeView: View {
                 ForEach(appStore.categories) { cat in
                     let catProducts = productsByCategory[cat.categoryId] ?? []
                     let skuCount = catProducts.isEmpty ? cat.productCount : catProducts.count
-                    let catUnits = catProducts.isEmpty ? cat.totalStock : catProducts.reduce(0) { $0 + $1.stockQuantity }
+                    let catUnits = roundQty(catProducts.isEmpty ? cat.totalStock : catProducts.reduce(0.0) { $0 + $1.stockQuantity })
                     let catLow = catProducts.isEmpty ? cat.lowStockCount : catProducts.filter(\.isLowStock).count
 
                     CategoryTileView(

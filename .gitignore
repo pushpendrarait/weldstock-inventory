@@ -31,6 +31,7 @@ firebase-debug.log
 *.key
 *.jks
 *.keystore
+scripts/salasar_data.json
 
 # Node / OS
 node_modules/

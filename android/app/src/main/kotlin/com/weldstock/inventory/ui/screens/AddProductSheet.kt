@@ -69,10 +69,10 @@ fun AddProductSheet(
     var sku by remember(productToEdit?.productId) { mutableStateOf(productToEdit?.sku ?: "") }
     var unit by remember(productToEdit?.productId) { mutableStateOf(productToEdit?.unit ?: "Boxes") }
     var openingStockText by remember(productToEdit?.productId) {
-        mutableStateOf((productToEdit?.stockQuantity ?: 0).toString())
+        mutableStateOf(com.weldstock.inventory.model.formatQty(productToEdit?.stockQuantity ?: 0.0))
     }
     var minAlertText by remember(productToEdit?.productId) {
-        mutableStateOf((productToEdit?.minStockAlert ?: 10).toString())
+        mutableStateOf(com.weldstock.inventory.model.formatQty(productToEdit?.minStockAlert ?: 10.0))
     }
 
     var compressedImage by remember(productToEdit?.productId) { mutableStateOf<CompressedImageResult?>(null) }
@@ -317,20 +317,20 @@ fun AddProductSheet(
                 ) {
                     OutlinedTextField(
                         value = openingStockText,
-                        onValueChange = { openingStockText = it.filter(Char::isDigit).take(5) },
+                        onValueChange = { openingStockText = it.filter { c -> c.isDigit() || c == '.' }.take(10) },
                         label = {
                             Text(if (isEditMode) "Depot Stock" else "Opening Stock")
                         },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = minAlertText,
-                        onValueChange = { minAlertText = it.filter(Char::isDigit).take(4) },
+                        onValueChange = { minAlertText = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
                         label = { Text("Low Stock Alert") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -465,8 +465,8 @@ fun AddProductSheet(
                                         sizeSpec = sizeSpec,
                                         sku = sku,
                                         unit = unit,
-                                        stockQuantity = openingStockText.toIntOrNull() ?: 0,
-                                        minStockAlert = minAlertText.toIntOrNull() ?: 10,
+                                        stockQuantity = openingStockText.toDoubleOrNull()?.let { com.weldstock.inventory.model.roundQty(it) } ?: 0.0,
+                                        minStockAlert = minAlertText.toDoubleOrNull()?.let { com.weldstock.inventory.model.roundQty(it) } ?: 10.0,
                                         imageBytes = compressedImage?.bytes,
                                         removeImage = removeExistingImage && compressedImage == null
                                     )
@@ -485,8 +485,8 @@ fun AddProductSheet(
                                         sizeSpec = sizeSpec,
                                         sku = sku,
                                         unit = unit,
-                                        openingStock = openingStockText.toIntOrNull() ?: 0,
-                                        minStockAlert = minAlertText.toIntOrNull() ?: 10,
+                                        openingStock = openingStockText.toDoubleOrNull()?.let { com.weldstock.inventory.model.roundQty(it) } ?: 0.0,
+                                        minStockAlert = minAlertText.toDoubleOrNull()?.let { com.weldstock.inventory.model.roundQty(it) } ?: 10.0,
                                         imageBytes = compressedImage?.bytes
                                     )
                                     isSaving = false

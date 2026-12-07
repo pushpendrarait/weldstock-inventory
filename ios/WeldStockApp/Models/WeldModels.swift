@@ -31,7 +31,51 @@ private enum TimestampParser {
     }
 }
 
+func roundQty(_ raw: Double) -> Double {
+    guard raw.isFinite else { return 0.0 }
+    return (raw * 10000.0).rounded() / 10000.0
+}
+
+func formatQty(_ raw: Double) -> String {
+    let r = roundQty(raw)
+    let whole = r.rounded()
+    if abs(r - whole) < 1e-6, let intVal = Int64(exactly: whole) {
+        return String(intVal)
+    }
+    var str = String(format: "%.4f", r)
+    while str.last == "0" { str.removeLast() }
+    if str.last == "." { str.removeLast() }
+    return str
+}
+
 extension KeyedDecodingContainer {
+    func decodeFlexibleDouble(forKey key: Key, defaultValue: Double = 0.0) -> Double {
+        if let doubleVal = try? decodeIfPresent(Double.self, forKey: key) {
+            return roundQty(doubleVal)
+        }
+        if let intVal = try? decodeIfPresent(Int64.self, forKey: key) {
+            return Double(intVal)
+        }
+        if let strVal = try? decodeIfPresent(String.self, forKey: key),
+           let parsed = Double(strVal.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return roundQty(parsed)
+        }
+        return defaultValue
+    }
+
+    func decodeFlexibleDoubleIfPresent(forKey key: Key) -> Double? {
+        if let doubleVal = try? decodeIfPresent(Double.self, forKey: key) {
+            return roundQty(doubleVal)
+        }
+        if let intVal = try? decodeIfPresent(Int64.self, forKey: key) {
+            return Double(intVal)
+        }
+        if let strVal = try? decodeIfPresent(String.self, forKey: key) {
+            return Double(strVal.trimmingCharacters(in: .whitespacesAndNewlines)).map(roundQty)
+        }
+        return nil
+    }
+
     func decodeTimestampMs(forKey key: Key, defaultValue: Int64 = 0) -> (ms: Int64, rawText: String?) {
         if let intVal = try? decodeIfPresent(Int64.self, forKey: key) {
             return (intVal, nil)
@@ -173,6 +217,7 @@ struct UserProfile: Codable, Equatable, Sendable {
     let username: String
     let fullName: String
     let businessName: String?
+    let accountId: String?
     let role: String
     let refreshToken: String?
     let tokenExpiresAtMs: Int64
@@ -186,6 +231,7 @@ struct UserProfile: Codable, Equatable, Sendable {
         username: String,
         fullName: String,
         businessName: String? = nil,
+        accountId: String? = nil,
         role: String = "ROLE_OPERATOR",
         refreshToken: String? = nil,
         tokenExpiresAtMs: Int64 = 0
@@ -194,13 +240,14 @@ struct UserProfile: Codable, Equatable, Sendable {
         self.username = username
         self.fullName = fullName
         self.businessName = businessName
+        self.accountId = accountId
         self.role = role
         self.refreshToken = refreshToken
         self.tokenExpiresAtMs = tokenExpiresAtMs
     }
 
     enum CodingKeys: String, CodingKey {
-        case uid, id, username, fullName, businessName, role, refreshToken, tokenExpiresAtMs
+        case uid, id, username, fullName, businessName, accountId, role, refreshToken, tokenExpiresAtMs
     }
 
     init(from decoder: Decoder) throws {
@@ -210,6 +257,7 @@ struct UserProfile: Codable, Equatable, Sendable {
         username = uname
         fullName = c.decodeNonBlankString(forKey: .fullName) ?? uname
         businessName = c.decodeNonBlankString(forKey: .businessName)
+        accountId = c.decodeNonBlankString(forKey: .accountId)
         role = c.decodeNonBlankString(forKey: .role) ?? "ROLE_OPERATOR"
         refreshToken = c.decodeNonBlankString(forKey: .refreshToken)
         tokenExpiresAtMs = (try? c.decodeIfPresent(Int64.self, forKey: .tokenExpiresAtMs)) ?? 0
@@ -221,6 +269,7 @@ struct UserProfile: Codable, Equatable, Sendable {
         try c.encode(username, forKey: .username)
         try c.encode(fullName, forKey: .fullName)
         try c.encodeIfPresent(businessName, forKey: .businessName)
+        try c.encodeIfPresent(accountId, forKey: .accountId)
         try c.encode(role, forKey: .role)
         try c.encodeIfPresent(refreshToken, forKey: .refreshToken)
         if tokenExpiresAtMs > 0 {
@@ -317,7 +366,7 @@ struct Depot: Decodable, Identifiable, Equatable, Hashable, Sendable {
     let defaultDepot: Bool
     let displayOrder: Int
     let productCount: Int
-    let totalStock: Int
+    let totalStock: Double
     let lowStockCount: Int
 
     init(
@@ -328,7 +377,7 @@ struct Depot: Decodable, Identifiable, Equatable, Hashable, Sendable {
         defaultDepot: Bool = false,
         displayOrder: Int = 0,
         productCount: Int = 0,
-        totalStock: Int = 0,
+        totalStock: Double = 0.0,
         lowStockCount: Int = 0
     ) {
         self.depotId = depotId
@@ -338,7 +387,7 @@ struct Depot: Decodable, Identifiable, Equatable, Hashable, Sendable {
         self.defaultDepot = defaultDepot
         self.displayOrder = displayOrder
         self.productCount = productCount
-        self.totalStock = totalStock
+        self.totalStock = roundQty(totalStock)
         self.lowStockCount = lowStockCount
     }
 
@@ -356,7 +405,7 @@ struct Depot: Decodable, Identifiable, Equatable, Hashable, Sendable {
         defaultDepot = c.decodeFlexibleBool(forKey: .defaultDepot, defaultValue: false)
         displayOrder = c.decodeFlexibleInt(forKey: .displayOrder, defaultValue: 0)
         productCount = c.decodeFlexibleInt(forKey: .productCount, defaultValue: 0)
-        totalStock = c.decodeFlexibleInt(forKey: .totalStock, defaultValue: 0)
+        totalStock = c.decodeFlexibleDouble(forKey: .totalStock, defaultValue: 0.0)
         lowStockCount = c.decodeFlexibleInt(forKey: .lowStockCount, defaultValue: 0)
     }
 }
@@ -371,7 +420,7 @@ struct Category: Decodable, Identifiable, Equatable, Hashable, Sendable {
     let displayOrder: Int
     let productCount: Int
     let lowStockCount: Int
-    let totalStock: Int
+    let totalStock: Double
 
     init(
         categoryId: String,
@@ -382,7 +431,7 @@ struct Category: Decodable, Identifiable, Equatable, Hashable, Sendable {
         displayOrder: Int = 0,
         productCount: Int = 0,
         lowStockCount: Int = 0,
-        totalStock: Int = 0
+        totalStock: Double = 0.0
     ) {
         self.categoryId = categoryId
         self.name = name
@@ -392,7 +441,7 @@ struct Category: Decodable, Identifiable, Equatable, Hashable, Sendable {
         self.displayOrder = displayOrder
         self.productCount = productCount
         self.lowStockCount = lowStockCount
-        self.totalStock = totalStock
+        self.totalStock = roundQty(totalStock)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -412,8 +461,8 @@ struct Category: Decodable, Identifiable, Equatable, Hashable, Sendable {
         displayOrder = c.decodeFlexibleInt(forKey: .displayOrder, defaultValue: 0)
         productCount = c.decodeFlexibleInt(forKey: .productCount, defaultValue: 0)
         lowStockCount = c.decodeFlexibleInt(forKey: .lowStockCount, defaultValue: 0)
-        let fallbackUnits = c.decodeFlexibleInt(forKey: .totalUnits, defaultValue: 0)
-        totalStock = c.decodeFlexibleInt(forKey: .totalStock, defaultValue: fallbackUnits)
+        let fallbackUnits = c.decodeFlexibleDouble(forKey: .totalUnits, defaultValue: 0.0)
+        totalStock = c.decodeFlexibleDouble(forKey: .totalStock, defaultValue: fallbackUnits)
     }
 }
 
@@ -427,9 +476,9 @@ struct Product: Decodable, Identifiable, Equatable, Hashable, Sendable {
     let brand: String?
     let sizeSpec: String?
     let unit: String
-    let stockQuantity: Int
-    let totalGlobalStock: Int
-    let minStockAlert: Int
+    let stockQuantity: Double
+    let totalGlobalStock: Double
+    let minStockAlert: Double
     let lowStock: Bool
     let hasImage: Bool
     let imageUrl: String?
@@ -437,7 +486,7 @@ struct Product: Decodable, Identifiable, Equatable, Hashable, Sendable {
     let depotName: String?
     let updatedAt: Int64
 
-    var isOutOfStock: Bool { stockQuantity <= 0 }
+    var isOutOfStock: Bool { stockQuantity <= 0.0 }
     var isLowStock: Bool { lowStock || stockQuantity <= minStockAlert }
 
     init(
@@ -449,9 +498,9 @@ struct Product: Decodable, Identifiable, Equatable, Hashable, Sendable {
         brand: String? = nil,
         sizeSpec: String? = nil,
         unit: String = "Boxes",
-        stockQuantity: Int = 0,
-        totalGlobalStock: Int? = nil,
-        minStockAlert: Int = 10,
+        stockQuantity: Double = 0.0,
+        totalGlobalStock: Double? = nil,
+        minStockAlert: Double = 10.0,
         lowStock: Bool? = nil,
         hasImage: Bool = false,
         imageUrl: String? = nil,
@@ -467,9 +516,9 @@ struct Product: Decodable, Identifiable, Equatable, Hashable, Sendable {
         self.brand = brand
         self.sizeSpec = sizeSpec
         self.unit = unit
-        self.stockQuantity = stockQuantity
-        self.totalGlobalStock = totalGlobalStock ?? stockQuantity
-        self.minStockAlert = minStockAlert
+        self.stockQuantity = roundQty(stockQuantity)
+        self.totalGlobalStock = roundQty(totalGlobalStock ?? stockQuantity)
+        self.minStockAlert = roundQty(minStockAlert)
         self.lowStock = lowStock ?? (stockQuantity <= minStockAlert)
         self.hasImage = hasImage
         self.imageUrl = imageUrl
@@ -495,13 +544,13 @@ struct Product: Decodable, Identifiable, Equatable, Hashable, Sendable {
         sizeSpec = c.decodeNonBlankString(forKey: .sizeSpec)
         unit = c.decodeNonBlankString(forKey: .unit) ?? "Boxes"
 
-        let fallbackStock = c.decodeFlexibleInt(forKey: .currentStock, defaultValue: 0)
-        let resolvedStock = c.decodeFlexibleInt(forKey: .stockQuantity, defaultValue: fallbackStock)
+        let fallbackStock = c.decodeFlexibleDouble(forKey: .currentStock, defaultValue: 0.0)
+        let resolvedStock = c.decodeFlexibleDouble(forKey: .stockQuantity, defaultValue: fallbackStock)
         stockQuantity = resolvedStock
-        totalGlobalStock = c.decodeFlexibleInt(forKey: .totalGlobalStock, defaultValue: resolvedStock)
+        totalGlobalStock = c.decodeFlexibleDouble(forKey: .totalGlobalStock, defaultValue: resolvedStock)
 
-        let fallbackMin = c.decodeFlexibleInt(forKey: .lowStockThreshold, defaultValue: 10)
-        let resolvedMin = c.decodeFlexibleInt(forKey: .minStockAlert, defaultValue: fallbackMin)
+        let fallbackMin = c.decodeFlexibleDouble(forKey: .lowStockThreshold, defaultValue: 10.0)
+        let resolvedMin = c.decodeFlexibleDouble(forKey: .minStockAlert, defaultValue: fallbackMin)
         minStockAlert = resolvedMin
         lowStock = c.decodeFlexibleBool(forKey: .lowStock, defaultValue: resolvedStock <= resolvedMin)
         hasImage = c.decodeFlexibleBool(forKey: .hasImage, defaultValue: false)
@@ -515,13 +564,13 @@ struct Product: Decodable, Identifiable, Equatable, Hashable, Sendable {
 struct CartItem: Identifiable, Equatable, Sendable {
     var id: String { product.productId }
     var product: Product
-    var quantity: Int
+    var quantity: Double
 }
 
 struct PendingCartSwitch: Equatable, Sendable {
     let product: Product
     let targetMode: CartMode
-    let quantity: Int
+    let quantity: Double
 }
 
 struct TransactionLineItem: Decodable, Identifiable, Equatable, Sendable {
@@ -532,9 +581,9 @@ struct TransactionLineItem: Decodable, Identifiable, Equatable, Sendable {
     let categoryName: String?
     let sku: String?
     let unit: String
-    let quantity: Int
-    let stockBefore: Int
-    let stockAfter: Int
+    let quantity: Double
+    let stockBefore: Double
+    let stockAfter: Double
 
     init(
         itemId: String? = nil,
@@ -543,9 +592,9 @@ struct TransactionLineItem: Decodable, Identifiable, Equatable, Sendable {
         categoryName: String? = nil,
         sku: String? = nil,
         unit: String = "Boxes",
-        quantity: Int,
-        stockBefore: Int,
-        stockAfter: Int
+        quantity: Double,
+        stockBefore: Double,
+        stockAfter: Double
     ) {
         self.itemId = itemId
         self.productId = productId
@@ -553,9 +602,9 @@ struct TransactionLineItem: Decodable, Identifiable, Equatable, Sendable {
         self.categoryName = categoryName
         self.sku = sku
         self.unit = unit
-        self.quantity = quantity
-        self.stockBefore = stockBefore
-        self.stockAfter = stockAfter
+        self.quantity = roundQty(quantity)
+        self.stockBefore = roundQty(stockBefore)
+        self.stockAfter = roundQty(stockAfter)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -570,9 +619,9 @@ struct TransactionLineItem: Decodable, Identifiable, Equatable, Sendable {
         categoryName = c.decodeNonBlankString(forKey: .categoryName)
         sku = c.decodeNonBlankString(forKey: .sku)
         unit = c.decodeNonBlankString(forKey: .unit) ?? "Boxes"
-        quantity = c.decodeFlexibleInt(forKey: .quantity, defaultValue: 0)
-        stockBefore = c.decodeFlexibleInt(forKey: .stockBefore, defaultValue: 0)
-        stockAfter = c.decodeFlexibleInt(forKey: .stockAfter, defaultValue: 0)
+        quantity = c.decodeFlexibleDouble(forKey: .quantity, defaultValue: 0.0)
+        stockBefore = c.decodeFlexibleDouble(forKey: .stockBefore, defaultValue: 0.0)
+        stockAfter = c.decodeFlexibleDouble(forKey: .stockAfter, defaultValue: 0.0)
     }
 }
 
@@ -587,7 +636,7 @@ struct TransactionRecord: Decodable, Identifiable, Equatable, Sendable {
     let depotId: String?
     let depotName: String?
     let totalItems: Int
-    let totalUnits: Int
+    let totalUnits: Double
     let createdByUid: String?
     let createdByUsername: String
     let createdAt: Int64
@@ -604,7 +653,7 @@ struct TransactionRecord: Decodable, Identifiable, Equatable, Sendable {
         depotId: String? = nil,
         depotName: String? = nil,
         totalItems: Int,
-        totalUnits: Int,
+        totalUnits: Double,
         createdByUid: String? = nil,
         createdByUsername: String,
         createdAt: Int64,
@@ -620,7 +669,7 @@ struct TransactionRecord: Decodable, Identifiable, Equatable, Sendable {
         self.depotId = depotId
         self.depotName = depotName
         self.totalItems = totalItems
-        self.totalUnits = totalUnits
+        self.totalUnits = roundQty(totalUnits)
         self.createdByUid = createdByUid
         self.createdByUsername = createdByUsername
         self.createdAt = createdAt
@@ -652,9 +701,9 @@ struct TransactionRecord: Decodable, Identifiable, Equatable, Sendable {
         let decodedItems = (try? c.decodeIfPresent([TransactionLineItem].self, forKey: .items)) ?? []
         items = decodedItems
         totalItems = c.decodeFlexibleInt(forKey: .totalItems, defaultValue: decodedItems.count)
-        let sumUnits = decodedItems.reduce(0) { $0 + $1.quantity }
-        let fallbackUnits = c.decodeFlexibleInt(forKey: .totalQuantity, defaultValue: sumUnits)
-        totalUnits = c.decodeFlexibleInt(forKey: .totalUnits, defaultValue: fallbackUnits)
+        let sumUnits = roundQty(decodedItems.reduce(0.0) { $0 + $1.quantity })
+        let fallbackUnits = c.decodeFlexibleDouble(forKey: .totalQuantity, defaultValue: sumUnits)
+        totalUnits = c.decodeFlexibleDouble(forKey: .totalUnits, defaultValue: fallbackUnits)
         createdByUid = c.decodeNonBlankString(forKey: .createdByUid)
         createdByUsername = c.decodeNonBlankString(forKey: .createdByUsername) ?? "operator"
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
@@ -672,8 +721,8 @@ struct WeldApiError: Error, LocalizedError, Equatable, Sendable {
     let message: String
     let productId: String?
     let productName: String?
-    let requestedQty: Int?
-    let availableQty: Int?
+    let requestedQty: Double?
+    let availableQty: Double?
 
     var isInsufficientStock: Bool {
         statusCode == 409 && (
@@ -688,7 +737,7 @@ struct WeldApiError: Error, LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         if isInsufficientStock, let name = productName, let req = requestedQty, let avail = availableQty {
-            return "Insufficient stock for \(name): requested \(req), available \(avail)"
+            return "Insufficient stock for \(name): requested \(formatQty(req)), available \(formatQty(avail))"
         }
         return message
     }
@@ -699,8 +748,8 @@ struct WeldApiError: Error, LocalizedError, Equatable, Sendable {
         message: String,
         productId: String? = nil,
         productName: String? = nil,
-        requestedQty: Int? = nil,
-        availableQty: Int? = nil
+        requestedQty: Double? = nil,
+        availableQty: Double? = nil
     ) {
         self.statusCode = statusCode
         self.errorCode = errorCode
@@ -715,8 +764,8 @@ struct WeldApiError: Error, LocalizedError, Equatable, Sendable {
         let code: String?
         let productId: String?
         let productName: String?
-        let requestedQty: Int?
-        let availableQty: Int?
+        let requestedQty: Double?
+        let availableQty: Double?
 
         enum CodingKeys: String, CodingKey {
             case code, productId, productName, requestedQty, availableQty
@@ -727,8 +776,8 @@ struct WeldApiError: Error, LocalizedError, Equatable, Sendable {
             code = c.decodeNonBlankString(forKey: .code)
             productId = c.decodeNonBlankString(forKey: .productId)
             productName = c.decodeNonBlankString(forKey: .productName)
-            requestedQty = c.decodeFlexibleIntIfPresent(forKey: .requestedQty)
-            availableQty = c.decodeFlexibleIntIfPresent(forKey: .availableQty)
+            requestedQty = c.decodeFlexibleDoubleIfPresent(forKey: .requestedQty)
+            availableQty = c.decodeFlexibleDoubleIfPresent(forKey: .availableQty)
         }
     }
 

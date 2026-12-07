@@ -20,7 +20,7 @@
     "redirects": [
       {
         "source": "/downloads/weldstock-inventory-testing.apk",
-        "destination": "https://github.com/pushpendrarait/weldstock-inventory/releases/download/v1.2.0-qa/weldstock-inventory-testing.apk",
+        "destination": "https://github.com/pushpendrarait/weldstock-inventory/releases/download/v2.0.0-salasar/weldstock-inventory-testing.apk",
         "type": 302
       }
     ],

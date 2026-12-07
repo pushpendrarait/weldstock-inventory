@@ -40,7 +40,7 @@ struct DepotSelectorBar: View {
                             .lineLimit(1)
 
                         if let depot = selectedDepot {
-                            Text("\(depot.productCount) SKUs • \(depot.totalStock) units in depot")
+                            Text("\(depot.productCount) SKUs • \(formatQty(depot.totalStock)) units in depot")
                                 .font(.system(size: 11))
                                 .foregroundColor(.slate600)
                                 .lineLimit(1)
